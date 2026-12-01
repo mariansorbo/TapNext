@@ -3,6 +3,7 @@ import './nfc-nativo.js'; // primero: en la APK instala NDEFReader antes de que 
 import { applyBrand } from './brand.js';
 import { initConsolaB2 } from './consola-b2.js';
 import { initNfcGrabar } from './nfc-grabar.js';
+import { initWifiGrabar } from './wifi-grabar.js';
 import { initConsolaSticker } from './consola-sticker.js';
 import { initEdicionForzada } from './edicion-forzada.js';
 import { initDespacho } from './despacho.js';
@@ -1587,6 +1588,8 @@ document.getElementById('liberada-submit').addEventListener('click', async () =>
     liberadaStatus.textContent = err.message;
   }
 });
+
+initWifiGrabar();
 
 initNfcGrabar({
   api,
