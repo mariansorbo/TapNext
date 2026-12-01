@@ -230,14 +230,21 @@ function renderFuncOptions() {
   });
 }
 
+// Combos de todas las funciones que se tocaron en el paso 0 (id -> combo), para
+// armar el carrito con lo elegido en cada una.
+const combosVistos = new Map();
+
 function selectFunction(funcId) {
   if (state.selectedFunction === funcId) return;
   state.selectedFunction = funcId;
-  state.quantities = {};
+  // Las cantidades NO se borran al cambiar de función: se puede armar un mismo
+  // pedido con varias (ej. un llavero de Instagram + uno de WhatsApp). Los ids
+  // de combo incluyen la función, así que no se pisan.
   comboItems = MODEL_CHOICES.map((modelId) => ({
     ...comboItem(funcId, modelId, MAX_POR_COMBO, 'model'),
     disponible: !isLimitado || MODELOS_DISPONIBLES.includes(modelId),
   }));
+  comboItems.forEach((c) => combosVistos.set(c.id, c));
   renderFuncOptions();
   renderCombos();
   updateNextButton();
@@ -250,6 +257,7 @@ let promo = null;
 
 const comboOptions = document.getElementById('combo-options');
 const promoNote = document.getElementById('promo-note');
+const carritoNote = document.getElementById('carrito-note');
 
 function totalUnidades() {
   return Object.values(state.quantities).reduce((s, n) => s + (n || 0), 0);
@@ -348,6 +356,7 @@ function renderCombos() {
     comboOptions.appendChild(card);
   });
   renderPromoNote();
+  renderCarritoNote();
   cambioSeleccion = null;
 }
 
@@ -393,10 +402,30 @@ renderCombos();
 // del paso 1, así volver atrás y cambiar rehace todo.
 function syncCartFromStep1() {
   state.cart = [];
-  comboItems.forEach((item) => {
-    const n = state.quantities[item.id] || 0;
+  const todos = new Map([...combosVistos, ...comboItems.map((c) => [c.id, c])]);
+  Object.entries(state.quantities).forEach(([id, n]) => {
+    const item = todos.get(id);
+    if (!item) return;
     for (let i = 0; i < n; i++) state.cart.push({ functionId: item.funcId, modelId: item.modelId });
   });
+}
+
+// Aviso del paso 1 cuando ya hay unidades: resume el pedido y recuerda que se
+// puede sumar otra función volviendo al paso 0.
+function renderCarritoNote() {
+  if (!carritoNote) return;
+  const todos = new Map([...combosVistos, ...comboItems.map((c) => [c.id, c])]);
+  const partes = Object.entries(state.quantities)
+    .filter(([, n]) => n > 0)
+    .map(([id, n]) => {
+      const it = todos.get(id);
+      const fn = it && FUNCTIONS.find((f) => f.id === it.funcId);
+      return it ? `${n} × ${it.label} ${fn ? fn.label : it.funcId}` : null;
+    })
+    .filter(Boolean);
+  carritoNote.hidden = partes.length === 0;
+  carritoNote.className = 'wizard-step-note is-ok';
+  carritoNote.textContent = `En tu pedido: ${partes.join(' + ')}. ¿Querés otra función? Volvé atrás, elegila y se suma.`;
 }
 
 // Venta presencial: el vendedor solo tiene consigo los impresos 3D (con su NFC
@@ -848,6 +877,7 @@ function openWizard() {
     otpVerified: false,
     selectedFunction: null,
   });
+  combosVistos.clear();
   if (tieneWizardModelo) {
     comboItems = [];
     renderFuncOptions();
