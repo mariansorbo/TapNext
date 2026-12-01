@@ -17,7 +17,14 @@
 //   POST   /:token/verificar              → { codigo } → { sesion } (30 min)
 //   POST   /:token/firmar                 → { sesion, nombre, documento, domicilio, local, firmaNombre, acepta* }
 //
-// Estados: enviado → firmado → pagado (o anulado). "vencido" se deriva: enviado
+//   GET    /acuerdos/:id                  → también trae la cuenta (movimientos y saldo) si el anticipo ya se recibió
+//   POST   /acuerdos/:id/movimientos      → { tipo: entrega|devolucion|pago, detalle, fecha?, nota? }: lo carga el admin, lo confirma el comercio
+//   POST   /acuerdos/:id/movimientos/:mid/confirmar | /anular
+//   POST   /acuerdos/:id/liquidar         → foto de la cuenta para que las dos partes la confirmen
+//   Público con sesión verificada (header x-acuerdo-sesion): GET /:token/cuenta, POST /:token/movimientos/:mid/confirmar|observar|anular,
+//   POST /:token/pagos ({ monto, via, fecha?, nota? }: el comercio avisa un pago y lo confirma el admin).
+//
+// Estados: enviado → firmado → pagado → saldado (o anulado). "saldado" = liquidación confirmada por las dos partes y saldo en cero. "vencido" se deriva: enviado
 // con el link pasado de fecha. La firma guarda el texto exacto, su hash, el mail
 // verificado, IP y dispositivo. Lo firmado no se edita: un cambio es un acuerdo nuevo.
 
@@ -25,6 +32,8 @@ import express from 'express';
 import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { PARAMS_DEFAULT, normalizarParams, armarContrato, pesos, sumarDias, unidadesTotales, unidadesEntregadas, unidadesPendientes } from './acuerdos-texto.js';
 import { canalWhatsapp } from './verificacion/canales/whatsapp.js';
+import { crearCuenta, ESTADOS_CON_CUENTA } from './acuerdos-cuenta.js';
+import { calcularCuenta, quienConfirma } from './acuerdos-libro.js';
 
 const OTP_TTL_MIN = 10;
 const OTP_THROTTLE_SEG = 60;
@@ -105,11 +114,6 @@ export async function inicializarAcuerdos(db) {
       user_agent TEXT,
       firmado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS canal TEXT NOT NULL DEFAULT 'email'; -- email | whatsapp
-    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS mail_copia TEXT; -- adónde se mandó la copia
-    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS nombre_verificacion TEXT; -- nombre que dio al pedir el código
-    ALTER TABLE acuerdo_otp ADD COLUMN IF NOT EXISTS nombre TEXT;
-    ALTER TABLE acuerdo_sesiones ADD COLUMN IF NOT EXISTS nombre TEXT;
     CREATE TABLE IF NOT EXISTS acuerdo_otp (
       id SERIAL PRIMARY KEY,
       acuerdo_id INTEGER NOT NULL REFERENCES acuerdos(id),
@@ -125,6 +129,35 @@ export async function inicializarAcuerdos(db) {
       token_hash TEXT NOT NULL,
       expira TIMESTAMPTZ NOT NULL
     );
+    -- Libro de movimientos: solo se agrega, nunca se edita. Cada fila lleva la huella de la anterior.
+    CREATE TABLE IF NOT EXISTS acuerdo_movimientos (
+      id SERIAL PRIMARY KEY,
+      acuerdo_id INTEGER NOT NULL REFERENCES acuerdos(id),
+      tipo TEXT NOT NULL,                    -- entrega | devolucion | pago | liquidacion
+      detalle TEXT NOT NULL,                 -- JSON: cantidades por tipo, o monto/vía/sentido, o la foto de la liquidación
+      fecha TEXT NOT NULL,                   -- YYYY-MM-DD del hecho
+      nota TEXT,
+      cargado_por TEXT NOT NULL,             -- admin | comercio
+      cargado_en TEXT NOT NULL,              -- ISO (entra en la huella)
+      estado TEXT NOT NULL DEFAULT 'pendiente', -- pendiente | confirmado | observado | anulado
+      confirmado_por TEXT,
+      confirmado_en TIMESTAMPTZ,
+      confirmado_meta TEXT,                  -- JSON: IP y dispositivo de quien cargó y de quien confirmó
+      observacion TEXT,
+      observado_en TIMESTAMPTZ,
+      anulado_por TEXT,
+      anulado_en TIMESTAMPTZ,
+      anulado_motivo TEXT,
+      hash TEXT NOT NULL,
+      hash_prev TEXT
+    );
+    -- Columnas agregadas después (van al final: las tablas ya tienen que existir).
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS canal TEXT NOT NULL DEFAULT 'email'; -- email | whatsapp
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS saldado_en TIMESTAMPTZ;
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS mail_copia TEXT; -- adónde se mandó la copia
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS nombre_verificacion TEXT; -- nombre que dio al pedir el código
+    ALTER TABLE acuerdo_otp ADD COLUMN IF NOT EXISTS nombre TEXT;
+    ALTER TABLE acuerdo_sesiones ADD COLUMN IF NOT EXISTS nombre TEXT;
   `);
 }
 
@@ -136,6 +169,16 @@ function mensajeParaComercio(p, url, canal) {
     `(te va a llegar un código de verificación por ${canal === 'whatsapp' ? 'WhatsApp' : 'mail'}).`
   );
 }
+
+// Aviso al comercio cuando cargás un movimiento (lo mandás vos a mano, igual que el link).
+const mensajeCuenta = (url) =>
+  `Hola! Cargué un movimiento en tu cuenta del acuerdo NextTap. Entrá a revisarlo y confirmarlo desde acá: ${url}`;
+
+// IP y dispositivo, como evidencia de quién cargó o confirmó.
+const metaDe = (req) => ({
+  ip: String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim(),
+  ua: String(req.headers['user-agent'] || '').slice(0, 200),
+});
 
 // A quién abrirle el chat de WhatsApp Web: el contacto si es WhatsApp; si no, el teléfono opcional.
 const whatsappDe = (a) => (a.canal === 'whatsapp' ? a.email : normalizarWhatsapp(a.telefono));
@@ -156,15 +199,23 @@ export function crearAcuerdosAdminRouter(deps) {
   const router = express.Router();
   const { db } = deps;
   const { q, one, link, estadoVisible } = helpers(deps);
+  const cuentaSrv = crearCuenta(deps);
 
   router.get('/acuerdos/defaults', (_req, res) => res.json({ defaults: PARAMS_DEFAULT }));
 
   router.get('/acuerdos', async (_req, res) => {
     const filas = await q(`SELECT * FROM acuerdos ORDER BY id DESC LIMIT 200`);
+    const todos = (await q(`SELECT acuerdo_id, tipo, detalle, estado, cargado_por FROM acuerdo_movimientos`)).map((r) => ({ ...r, detalle: JSON.parse(r.detalle) }));
     res.json({
       acuerdos: filas.map((a) => {
         const p = JSON.parse(a.params_json);
+        const movs = todos.filter((m) => m.acuerdo_id === a.id);
+        const cuenta = ESTADOS_CON_CUENTA.includes(a.estado) ? calcularCuenta({ params: p, anticipoPagado: true, movimientos: movs }) : null;
         return {
+          saldo: cuenta ? cuenta.saldo : null,
+          porConfirmar: movs.filter((m) => m.estado === 'pendiente' && quienConfirma(m) === 'admin').length,
+          esperandoAlComercio: movs.filter((m) => m.estado === 'pendiente' && quienConfirma(m) === 'comercio').length,
+          observados: movs.filter((m) => m.estado === 'observado').length,
           id: a.id,
           comercio: a.comercio,
           contacto: a.email,
@@ -214,14 +265,17 @@ export function crearAcuerdosAdminRouter(deps) {
     if (!a) return res.status(404).json({ error: 'Acuerdo no encontrado.' });
     const firma = await one(`SELECT * FROM acuerdo_firmas WHERE acuerdo_id = ?`, [a.id]);
     const params = JSON.parse(a.params_json);
-    const url = a.estado === 'enviado' ? link(a.token) : null;
+    const url = link(a.token);
+    const conCuenta = ESTADOS_CON_CUENTA.includes(a.estado);
     res.json({
       acuerdo: { ...a, contacto: a.email, estado: estadoVisible(a), params, params_json: undefined, token: undefined },
       link: url,
       whatsapp: whatsappDe(a),
-      mensaje: url ? mensajeParaComercio(params, url, a.canal) : null,
+      mensaje: a.estado === 'enviado' ? mensajeParaComercio(params, url, a.canal) : null,
+      mensajeCuenta: conCuenta ? mensajeCuenta(url) : null,
       diaCobro: diaCobroDe(params),
       firma,
+      cuenta: conCuenta ? cuentaSrv.vistaDe(a, params, await cuentaSrv.movimientos(a.id), 'admin') : null,
     });
   });
 
@@ -234,6 +288,23 @@ export function crearAcuerdosAdminRouter(deps) {
     if (!r.rowsAffected) return res.status(409).json({ error: 'Solo se puede marcar el anticipo en un acuerdo firmado.' });
     res.json({ ok: true });
   });
+
+  // Rutas del libro: cargar un movimiento, confirmar el que cargó el comercio, anular y liquidar.
+  async function conAcuerdo(req, res, fn) {
+    const a = await one(`SELECT * FROM acuerdos WHERE id = ?`, [Number(req.params.id)]);
+    if (!a) return res.status(404).json({ error: 'Acuerdo no encontrado.' });
+    const r = await fn(a, JSON.parse(a.params_json));
+    res.status(r.status).json(r.body);
+  }
+  router.post('/acuerdos/:id/movimientos', (req, res) =>
+    conAcuerdo(req, res, (a, p) =>
+      cuentaSrv.registrar(a, p, { tipo: req.body?.tipo, entrada: req.body?.detalle || {}, fecha: req.body?.fecha, nota: req.body?.nota, por: 'admin', meta: metaDe(req) })));
+  router.post('/acuerdos/:id/movimientos/:mid/confirmar', (req, res) =>
+    conAcuerdo(req, res, (a, p) => cuentaSrv.confirmar(a, p, req.params.mid, 'admin', metaDe(req))));
+  router.post('/acuerdos/:id/movimientos/:mid/anular', (req, res) =>
+    conAcuerdo(req, res, (a) => cuentaSrv.anular(a, req.params.mid, 'admin', req.body?.motivo)));
+  router.post('/acuerdos/:id/liquidar', (req, res) =>
+    conAcuerdo(req, res, (a, p) => cuentaSrv.liquidar(a, p, { nota: req.body?.nota, meta: metaDe(req) })));
 
   router.post('/acuerdos/:id/anular', async (req, res) => {
     const r = await db.execute({
@@ -252,6 +323,8 @@ export function crearAcuerdosPublicoRouter(deps) {
   const { db, enviarCorreo, avisarAdmin, correoDisponible = false } = deps;
   const canal = deps.canalWhatsapp || canalWhatsapp; // inyectable para pruebas
   const { q, one, estadoVisible } = helpers(deps);
+  const cuentaSrv = crearCuenta(deps);
+  const ESTADOS_ACCESO = ['enviado', 'firmado', 'pagado', 'saldado'];
 
   // Todas las rutas con token pasan por acá: link inexistente, vencido o anulado = mismo 404 genérico.
   async function cargar(req, res, next) {
@@ -284,9 +357,11 @@ export function crearAcuerdosPublicoRouter(deps) {
 
   router.post('/:token/codigo', cargar, async (req, res) => {
     const a = req.acuerdo;
-    if (estadoVisible(a) !== 'enviado') return res.status(409).json({ error: 'Este acuerdo ya no se puede firmar.' });
+    const visible = estadoVisible(a);
+    if (!ESTADOS_ACCESO.includes(visible)) return res.status(409).json({ error: 'Este link ya no está disponible.' });
+    // Para firmar se pide el nombre; para entrar a la cuenta (ya firmado) no hace falta.
     const nombrePrevio = String(req.body?.nombre || '').trim().replace(/\s+/g, ' ').slice(0, 120);
-    if (nombrePrevio.length < 5 || !nombrePrevio.includes(' '))
+    if (visible === 'enviado' && (nombrePrevio.length < 5 || !nombrePrevio.includes(' ')))
       return res.status(400).json({ error: 'Escribí tu nombre y apellido para recibir el código.' });
     const corte = new Date(Date.now() - OTP_THROTTLE_SEG * 1000).toISOString();
     const reciente = await one(`SELECT id FROM acuerdo_otp WHERE acuerdo_id = ? AND creado_en > ? LIMIT 1`, [a.id, corte]);
@@ -392,6 +467,49 @@ export function crearAcuerdosPublicoRouter(deps) {
 
     res.json({ ok: true, anticipoTexto: pesos(p.anticipo) });
   });
+
+  // ---- Cuenta del comercio: solo con sesión verificada (el mismo código que para firmar) ----
+  async function conSesion(req, res, next) {
+    const ses = await one(
+      `SELECT id FROM acuerdo_sesiones WHERE acuerdo_id = ? AND token_hash = ? AND expira > NOW()`,
+      [req.acuerdo.id, sha(String(req.headers['x-acuerdo-sesion'] || ''))]
+    );
+    if (!ses) return res.status(401).json({ error: 'Verificá tu contacto de nuevo para ver tu cuenta.' });
+    next();
+  }
+  const responder = (res, r) => res.status(r.status).json(r.body);
+
+  router.get('/:token/cuenta', cargar, conSesion, async (req, res) => {
+    const a = req.acuerdo;
+    const p = req.params_;
+    if (!ESTADOS_CON_CUENTA.includes(a.estado) && a.estado !== 'firmado') return res.status(409).json({ error: 'Todavía no hay cuenta para mostrar.' });
+    const firma = await one(`SELECT nombre FROM acuerdo_firmas WHERE acuerdo_id = ?`, [a.id]);
+    const vista = cuentaSrv.vistaDe(a, p, await cuentaSrv.movimientos(a.id), 'comercio');
+    res.json({
+      comercio: a.comercio,
+      firmante: firma?.nombre || null,
+      estado: a.estado,
+      anticipoTexto: pesos(p.anticipo),
+      precioRendicionTexto: pesos(p.precioRendicion),
+      diaCobro: diaCobroDe(p),
+      ...vista,
+    });
+  });
+  router.post('/:token/movimientos/:mid/confirmar', cargar, conSesion, async (req, res) =>
+    responder(res, await cuentaSrv.confirmar(req.acuerdo, req.params_, req.params.mid, 'comercio', metaDe(req))));
+  router.post('/:token/movimientos/:mid/observar', cargar, conSesion, async (req, res) =>
+    responder(res, await cuentaSrv.observar(req.acuerdo, req.params_, req.params.mid, req.body?.nota)));
+  router.post('/:token/movimientos/:mid/anular', cargar, conSesion, async (req, res) =>
+    responder(res, await cuentaSrv.anular(req.acuerdo, req.params.mid, 'comercio', req.body?.motivo || 'Lo cargué mal')));
+  router.post('/:token/pagos', cargar, conSesion, async (req, res) =>
+    responder(res, await cuentaSrv.registrar(req.acuerdo, req.params_, {
+      tipo: 'pago',
+      entrada: { monto: req.body?.monto, via: req.body?.via, sentido: 'a_nexttap' },
+      fecha: req.body?.fecha,
+      nota: req.body?.nota,
+      por: 'comercio',
+      meta: metaDe(req),
+    })));
 
   return router;
 }
