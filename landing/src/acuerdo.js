@@ -65,7 +65,7 @@ async function cargar() {
   $('ac-clausulas').innerHTML = clausulasHtml(d.clausulas);
   $('ac-clausulas-2').innerHTML = clausulasHtml(d.clausulas);
   $('ac-c2-texto').textContent =
-    `Voy a recibir ${d.unidades} llaveros, el stand y las muestras, nuevos, sin activar y en perfecto estado. ` +
+    `Voy a recibir ${d.unidades} llaveros${d.pendientes ? ` ahora y ${d.pendientes} más dentro de los ${d.diasEntregaPendiente} días` : ''}, el stand y las muestras, nuevos, sin activar y en perfecto estado. ` +
     `Entiendo que los llaveros que no devuelva, devuelva activados, dañados o con defectos los pago como vendidos (${d.precioRendicionTexto} c/u).`;
   $('ac-nombre').value = '';
   $('ac-local').value = d.comercio;

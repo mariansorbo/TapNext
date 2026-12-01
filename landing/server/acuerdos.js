@@ -23,7 +23,7 @@
 
 import express from 'express';
 import { randomBytes, randomInt, createHash } from 'node:crypto';
-import { PARAMS_DEFAULT, normalizarParams, armarContrato, pesos, sumarDias, unidadesTotales } from './acuerdos-texto.js';
+import { PARAMS_DEFAULT, normalizarParams, armarContrato, pesos, sumarDias, unidadesTotales, unidadesEntregadas, unidadesPendientes } from './acuerdos-texto.js';
 import { canalWhatsapp } from './verificacion/canales/whatsapp.js';
 
 const OTP_TTL_MIN = 10;
@@ -171,7 +171,8 @@ export function crearAcuerdosAdminRouter(deps) {
           canal: a.canal,
           estado: estadoVisible(a),
           link: a.estado === 'enviado' ? link(a.token) : null,
-          unidades: unidadesTotales(p),
+          unidades: unidadesEntregadas(p),
+          pendientes: unidadesPendientes(p),
           anticipo: p.anticipo,
           fechaEntrega: p.fechaEntrega || null,
           diaCobro: diaCobroDe(p),
@@ -272,7 +273,9 @@ export function crearAcuerdosPublicoRouter(deps) {
       contactoEnmascarado: enmascarar(a.email, a.canal),
       resumen: c.resumen,
       clausulas: c.clausulas,
-      unidades: unidadesTotales(req.params_),
+      unidades: unidadesEntregadas(req.params_),
+      pendientes: unidadesPendientes(req.params_),
+      diasEntregaPendiente: req.params_.diasEntregaPendiente,
       precioRendicionTexto: pesos(req.params_.precioRendicion),
       anticipoTexto: pesos(req.params_.anticipo),
       firmable,

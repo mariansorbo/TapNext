@@ -12,7 +12,8 @@ import { createHash } from 'node:crypto';
 // v2: cláusula 11 (confidencialidad, no copia y exclusividad).
 // v3: con penalidad, la cláusula 11 deja asentado el reconocimiento del daño.
 // v4: día de cobro explícito (fecha de entrega + plazo), visita al local, mora automática y disposiciones generales.
-export const ACUERDO_TEXTO_VERSION = 4;
+// v5: llaveros entregados al firmar y pendientes de entrega (dentro de N días de la primera entrega; un solo día de cobro).
+export const ACUERDO_TEXTO_VERSION = 5;
 
 // Valores por defecto — todo lo que el admin puede cambiar por comercio.
 // Los valores de reposición no tienen default a propósito (no hay dato): el
@@ -26,6 +27,11 @@ export const PARAMS_DEFAULT = {
   unidIg: 10,
   unidWpp: 10,
   unidAlias: 0, // llaveros de datos de transferencia (alias/CBU); 0 = el lote no los incluye
+  // Pendientes de entrega: se entregan después de la primera entrega, dentro de diasEntregaPendiente días.
+  pendIg: 0,
+  pendWpp: 0,
+  pendAlias: 0,
+  diasEntregaPendiente: 10,
   muestras: 3,
   muestrasDetalle: '',
   anticipo: 50000,
@@ -42,7 +48,7 @@ export const PARAMS_DEFAULT = {
   exclusividadVenta: true,
 };
 
-const NUM = ['precioRendicion', 'precioSugeridoDesde', 'precioSugeridoHasta', 'plazoDias', 'unidIg', 'unidWpp', 'unidAlias',
+const NUM = ['precioRendicion', 'precioSugeridoDesde', 'precioSugeridoHasta', 'plazoDias', 'unidIg', 'unidWpp', 'unidAlias', 'pendIg', 'pendWpp', 'pendAlias', 'diasEntregaPendiente',
   'muestras', 'anticipo', 'tasaMoraMensual', 'diasReclamoFabrica', 'preavisoDias', 'valorReposicionStand',
   'valorReposicionMuestra', 'confidencialidadMeses', 'noCompetenciaMeses', 'penalidad'];
 
@@ -71,7 +77,9 @@ export function normalizarParams(entrada = {}) {
   p.jurisdiccion = String(p.jurisdiccion || '').trim().slice(0, 80) || PARAMS_DEFAULT.jurisdiccion;
   if (!(p.precioRendicion > 0)) return { error: 'El precio de rendición tiene que ser mayor a 0.' };
   if (!(p.plazoDias >= 1)) return { error: 'El plazo de rendición tiene que ser de al menos 1 día.' };
-  if (unidadesTotales(p) < 1) return { error: 'El lote tiene que tener al menos una unidad.' };
+  if (unidadesEntregadas(p) < 1) return { error: 'El lote tiene que tener al menos una unidad para entregar al firmar.' };
+  if (unidadesPendientes(p) > 0 && !(p.diasEntregaPendiente >= 1))
+    return { error: 'Poné en cuántos días entregás los llaveros pendientes.' };
   if (p.valorReposicionStand === null || !(p.valorReposicionStand > 0))
     return { error: 'Cargá el valor de reposición del stand.' };
   if (p.muestras > 0 && (p.valorReposicionMuestra === null || !(p.valorReposicionMuestra > 0)))
@@ -97,20 +105,26 @@ export function fechaLarga(iso) {
 
 export const pesos = (n) => `$${Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`;
 
-// Total del lote. unidAlias puede no existir en acuerdos creados antes de sumarlo (params congelados).
-export const unidadesTotales = (p) => (p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0);
+// Entregados al firmar / pendientes de entrega / total del lote. Los campos nuevos pueden no existir en
+// acuerdos creados antes de sumarlos (params congelados): ahí valen 0.
+export const unidadesEntregadas = (p) => (p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0);
+export const unidadesPendientes = (p) => (p.pendIg || 0) + (p.pendWpp || 0) + (p.pendAlias || 0);
+export const unidadesTotales = (p) => unidadesEntregadas(p) + unidadesPendientes(p);
+
+const listaTipos = (ig, wpp, alias) =>
+  [ig ? `${ig} de Instagram` : null, wpp ? `${wpp} de WhatsApp` : null, alias ? `${alias} de Datos de transferencia` : null]
+    .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1');
 
 // Texto completo. `comercio`: { nombre, documento, domicilio, local } (los dos
 // últimos pueden venir vacíos en la vista previa, antes de que los complete).
 export function armarContrato(params, comercio = {}) {
   const p = params;
-  const total = unidadesTotales(p);
+  const entregadas = unidadesEntregadas(p);
+  const pend = unidadesPendientes(p);
+  const total = entregadas + pend;
   const maxLote = total * p.precioRendicion;
-  const detalleLote = [
-    p.unidIg ? `${p.unidIg} de Instagram` : null,
-    p.unidWpp ? `${p.unidWpp} de WhatsApp` : null,
-    p.unidAlias ? `${p.unidAlias} de Datos de transferencia` : null,
-  ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1');
+  const detalleLote = listaTipos(p.unidIg, p.unidWpp, p.unidAlias); // lo que se entrega al firmar
+  const detallePend = listaTipos(p.pendIg, p.pendWpp, p.pendAlias); // lo que queda pendiente
   const muestras = p.muestras > 0
     ? `${p.muestras} llaveros de muestra${p.muestrasDetalle ? ` (${p.muestrasDetalle})` : ''}`
     : 'sin llaveros de muestra';
@@ -122,7 +136,9 @@ export function armarContrato(params, comercio = {}) {
     : '[nombre, DNI/CUIT y domicilio del Comercio]';
 
   const resumen = [
-    `Recibís ${total} llaveros en consignación (${detalleLote}), un stand exhibidor y ${muestras}.`,
+    `Recibís ${entregadas} llaveros en consignación (${detalleLote}), un stand exhibidor y ${muestras}.${
+      pend > 0 ? ` Te quedan por entregar ${pend} más (${detallePend}), dentro de los ${p.diasEntregaPendiente} días de la primera entrega.` : ''
+    }`,
     `Por cada llavero que vendas le debés a NextTap ${pesos(p.precioRendicion)}. El precio al público lo ponés vos (sugerido ${pesos(p.precioSugeridoDesde)} a ${pesos(p.precioSugeridoHasta)}).`,
     `Pagás un anticipo de ${pesos(p.anticipo)} ahora; se descuenta de lo que debas al rendir.`,
     fechaCobro
@@ -151,7 +167,11 @@ export function armarContrato(params, comercio = {}) {
     },
     {
       titulo: '4. Llaveros en consignación',
-      texto: `El lote es de ${total} llaveros (${detalleLote}). Siguen siendo propiedad de NextTap hasta que el Comercio los vende a un cliente final. El Comercio fija libremente el precio de venta; NextTap solo sugiere entre ${pesos(p.precioSugeridoDesde)} y ${pesos(p.precioSugeridoHasta)}. Por cada llavero vendido el Comercio debe a NextTap ${pesos(p.precioRendicion)}. El Comercio no puede prestar, regalar, empeñar ni vender los llaveros a otros comercios o revendedores. Al recibirlos, el Comercio reconoce que están completos, nuevos, sin activar y en perfecto estado, y responde por su robo, pérdida o rotura desde la entrega. El Comercio cuenta el stock junto con NextTap al recibirlo (constancia de recepción), lleva registro de lo que vende y permite a NextTap contar el stock en el local, en horario comercial y con aviso previo.`,
+      texto: `${
+        pend > 0
+          ? `El lote es de ${total} llaveros: ${entregadas} se entregan al firmar (${detalleLote}) y ${pend} quedan pendientes de entrega (${detallePend}). NextTap entrega los pendientes dentro de los ${p.diasEntregaPendiente} días corridos desde la primera entrega, en el local del Comercio y con constancia de recepción; hasta entonces siguen siendo de NextTap y el Comercio no responde por ellos. Si NextTap no los entrega en ese plazo, el Comercio puede desistir de los no entregados, sin penalidad y sin afectar lo ya entregado.`
+          : `El lote es de ${total} llaveros (${detalleLote}).`
+      } Siguen siendo propiedad de NextTap hasta que el Comercio los vende a un cliente final. El Comercio fija libremente el precio de venta; NextTap solo sugiere entre ${pesos(p.precioSugeridoDesde)} y ${pesos(p.precioSugeridoHasta)}. Por cada llavero vendido el Comercio debe a NextTap ${pesos(p.precioRendicion)}. El Comercio no puede prestar, regalar, empeñar ni vender los llaveros a otros comercios o revendedores. Al recibirlos, el Comercio reconoce que están completos, nuevos, sin activar y en perfecto estado, y responde por su robo, pérdida o rotura desde la entrega. El Comercio cuenta el stock junto con NextTap al recibirlo (constancia de recepción), lleva registro de lo que vende y permite a NextTap contar el stock en el local, en horario comercial y con aviso previo.`,
     },
     {
       titulo: '5. Llaveros que se consideran vendidos',
@@ -163,7 +183,9 @@ export function armarContrato(params, comercio = {}) {
     },
     {
       titulo: '6. Rendición y día de cobro',
-      texto: `El plazo de rendición es de ${p.plazoDias} días corridos desde la entrega. ${
+      texto: `El plazo de rendición es de ${p.plazoDias} días corridos desde la entrega.${
+        pend > 0 ? ' El plazo es uno solo para todo el lote y se cuenta desde la primera entrega: los llaveros entregados después se rinden el mismo día de cobro.' : ''
+      } ${
         fechaCobro
           ? `La entrega está prevista para el ${fechaLarga(p.fechaEntrega)}, por lo que el plazo vence el ${fechaLarga(fechaCobro)}: ese es el día de cobro. Si la entrega efectiva fuera otro día, la constancia de recepción fija la fecha real y el día de cobro se recalcula con ella.`
           : `La fecha de entrega, y con ella el día de cobro (entrega + ${p.plazoDias} días), constan en la constancia de recepción que el Comercio confirma al recibir el lote.`
@@ -211,7 +233,11 @@ export function armarContrato(params, comercio = {}) {
     },
     {
       titulo: 'Anexo — Lote y kit',
-      texto: `Llaveros en consignación: ${total} (${detalleLote}); valor máximo del lote al precio de rendición: ${pesos(maxLote)}. Kit: 1 stand exhibidor, ${muestras}. Anticipo: ${pesos(p.anticipo)}. Plazo de rendición: ${p.plazoDias} días desde la entrega.${fechaCobro ? ` Entrega prevista: ${fechaLarga(p.fechaEntrega)}. Día de cobro: ${fechaLarga(fechaCobro)}.` : ' Día de cobro: entrega + ' + p.plazoDias + ' días, según la constancia de recepción.'} La recepción física se confirma con el código de retiro al momento de la entrega.`,
+      texto: `Llaveros en consignación: ${total} ${
+        pend > 0
+          ? `(${entregadas} entregados al firmar: ${detalleLote}; ${pend} pendientes de entrega: ${detallePend}, dentro de los ${p.diasEntregaPendiente} días de la primera entrega)`
+          : `(${detalleLote})`
+      }; valor máximo del lote al precio de rendición: ${pesos(maxLote)}. Kit: 1 stand exhibidor, ${muestras}. Anticipo: ${pesos(p.anticipo)}. Plazo de rendición: ${p.plazoDias} días desde la entrega.${fechaCobro ? ` Entrega prevista: ${fechaLarga(p.fechaEntrega)}. Día de cobro: ${fechaLarga(fechaCobro)}.` : ' Día de cobro: entrega + ' + p.plazoDias + ' días, según la constancia de recepción.'} La recepción física se confirma con el código de retiro al momento de la entrega.`,
     },
   ];
 

@@ -26,13 +26,19 @@ const FILTROS = [
 // `fuera: true` = no es un parámetro del contrato (se manda aparte).
 const GRUPOS = [
   { titulo: 'Lote y kit', campos: [
-    ['unidIg', 'Llaveros de Instagram', 'number'],
-    ['unidWpp', 'Llaveros de WhatsApp', 'number'],
-    ['unidAlias', 'Llaveros de datos de transferencia', 'number', 'Los del alias o CBU. Poné 0 si el lote no los lleva.'],
+    ['unidIg', 'Instagram: entregados al firmar', 'number'],
+    ['unidWpp', 'WhatsApp: entregados al firmar', 'number'],
+    ['unidAlias', 'Datos de transferencia: entregados al firmar', 'number', 'Los del alias o CBU. Poné 0 si no los lleva.'],
     ['muestras', 'Muestras (cantidad)', 'number'],
     ['muestrasDetalle', 'Detalle de muestras (opcional)', 'text'],
     ['valorReposicionStand', 'Reposición del stand ($) *', 'number', 'Lo que te cuesta rehacerlo.'],
     ['valorReposicionMuestra', 'Reposición por muestra ($) *', 'number', 'Lo que te cuesta reponer una.'],
+  ] },
+  { titulo: 'Pendientes de entrega', campos: [
+    ['pendIg', 'Instagram pendientes', 'number', 'Los que quedan por entregar después. 0 si entregás todo al firmar.'],
+    ['pendWpp', 'WhatsApp pendientes', 'number'],
+    ['pendAlias', 'Datos de transferencia pendientes', 'number'],
+    ['diasEntregaPendiente', 'Los entregás dentro de (días)', 'number', 'Desde la primera entrega. El día de cobro es uno solo para todo el lote.'],
   ] },
   { titulo: 'Plata', campos: [
     ['precioRendicion', 'Precio de rendición ($ por unidad)', 'number'],
@@ -100,6 +106,9 @@ const campoHtml = ([k, label, tipo, ayuda = '', extra = {}], defaults) => {
       : `<input data-param="${k}" ${extra.fuera ? 'data-fuera="1"' : ''} type="${tipo}" value="${v === null || v === undefined ? '' : esc(v)}" ${tipo === 'number' ? 'inputmode="decimal" min="0" step="any"' : ''}>`;
   return `<label class="ac-ad-campo"><span>${esc(label)}</span>${control}${ayuda ? `<small>${esc(ayuda)}</small>` : ''}</label>`;
 };
+
+const lista = (ig, wpp, alias) =>
+  [ig && `${ig} de Instagram`, wpp && `${wpp} de WhatsApp`, alias && `${alias} de datos de transferencia`].filter(Boolean).join(' + ') || '—';
 
 const fila = (dt, dd, fuerte = false) => (dd === null || dd === undefined || dd === '' ? '' : `<div><dt>${esc(dt)}</dt><dd${fuerte ? ' class="ac-fuerte"' : ''}>${dd}</dd></div>`);
 
@@ -179,7 +188,7 @@ export function initAcuerdosAdmin({ api }) {
   }
 
   const tarjeta = (a) => {
-    const sub = [`${a.unidades} u`, `${pesos(a.anticipo)} de anticipo`, a.diaCobro ? `Cobro: ${fmt(a.diaCobro)}` : `Creado ${fmt(a.creadoEn)}`];
+    const sub = [`${a.unidades} u${a.pendientes ? ` (+${a.pendientes} pendientes)` : ''}`, `${pesos(a.anticipo)} de anticipo`, a.diaCobro ? `Cobro: ${fmt(a.diaCobro)}` : `Creado ${fmt(a.creadoEn)}`];
     return `<article class="ac-card" data-id="${a.id}">
       <button type="button" class="ac-card-head" aria-expanded="false" data-toggle="${a.id}">
         <span class="ac-card-main"><b>${esc(a.comercio)}</b><small>${esc(sub.join(' · '))}</small></span>
@@ -232,7 +241,8 @@ export function initAcuerdosAdmin({ api }) {
         ${fila('Teléfono', esc(a.telefono))}
       </dl></div>
       <div class="ac-sec"><h4>Qué se acordó</h4><dl class="ac-dl">
-        ${fila('Lote', `${[p.unidIg && `${p.unidIg} de Instagram`, p.unidWpp && `${p.unidWpp} de WhatsApp`, p.unidAlias && `${p.unidAlias} de datos de transferencia`].filter(Boolean).join(' + ')} (${(p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0)} u)`)}
+        ${fila('Entregado al firmar', lista(p.unidIg, p.unidWpp, p.unidAlias) + ` (${(p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0)} u)`)}
+        ${(p.pendIg || 0) + (p.pendWpp || 0) + (p.pendAlias || 0) ? fila('Pendiente de entrega', `${lista(p.pendIg, p.pendWpp, p.pendAlias)} · dentro de ${p.diasEntregaPendiente} días de la primera entrega`, true) : ''}
         ${fila('Muestras', `${p.muestras}${p.muestrasDetalle ? ` — ${esc(p.muestrasDetalle)}` : ''}`)}
         ${fila('Precio de rendición', `${pesos(p.precioRendicion)} por unidad`, true)}
         ${fila('Anticipo', `${pesos(p.anticipo)} · ${p.anticipoReembolsable ? 'reembolsable' : 'no reembolsable'}`)}

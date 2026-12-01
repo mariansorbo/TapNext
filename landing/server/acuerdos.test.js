@@ -89,7 +89,7 @@ test('cláusula 11: con penalidad deja asentado el reconocimiento del daño (y s
   const con = armarContrato(normalizarParams({ ...b3, penalidad: 10000000 }).params);
   assert.match(con.texto, /excede ampliamente el valor del lote/);
   assert.match(con.texto, /estimación razonable de ese perjuicio/);
-  assert.equal(con.version, 4);
+  assert.equal(con.version, 5);
   assert.doesNotMatch(armarContrato(normalizarParams(b3).params).texto, /excede ampliamente/);
 });
 
@@ -120,7 +120,7 @@ test('sin fechaEntrega: el día de cobro queda atado a la constancia de recepci�
   assert.match(c.texto, /La mora es automática/);
   assert.match(c.texto, /13\. Disposiciones generales/);
   assert.match(c.texto, /14\. Jurisdicción/);
-  assert.equal(c.version, 4);
+  assert.equal(c.version, 5);
 });
 
 import { unidadesTotales } from './acuerdos-texto.js';
@@ -140,4 +140,35 @@ test('lote con tres tipos: instagram, whatsapp y datos de transferencia', () => 
   // solo alias también es un lote válido; vacío no
   assert.ok(normalizarParams({ ...base5, unidIg: 0, unidWpp: 0, unidAlias: 3 }).params);
   assert.match(normalizarParams({ ...base5, unidIg: 0, unidWpp: 0 }).error, /al menos una unidad/);
+});
+
+import { unidadesEntregadas, unidadesPendientes } from './acuerdos-texto.js';
+
+test('entregado al firmar y pendiente de entrega (un solo día de cobro)', () => {
+  const b6 = { valorReposicionStand: 30000, valorReposicionMuestra: 8000, fechaEntrega: '2026-12-01' };
+  const { params } = normalizarParams({ ...b6, unidIg: 5, unidWpp: 3, unidAlias: 0, pendWpp: 3, pendAlias: 2 });
+  assert.equal(unidadesEntregadas(params), 8);
+  assert.equal(unidadesPendientes(params), 5);
+  assert.equal(unidadesTotales(params), 13);
+  assert.equal(params.diasEntregaPendiente, 10);
+  const c = armarContrato(params, { nombre: 'X' });
+  assert.match(c.resumen[0], /Recibís 8 llaveros en consignación \(5 de Instagram y 3 de WhatsApp\)/);
+  assert.match(c.resumen[0], /Te quedan por entregar 5 más \(3 de WhatsApp y 2 de Datos de transferencia\), dentro de los 10 días de la primera entrega/);
+  assert.match(c.texto, /El lote es de 13 llaveros: 8 se entregan al firmar .* y 5 quedan pendientes de entrega/);
+  assert.match(c.texto, /puede desistir de los no entregados, sin penalidad/);
+  assert.match(c.texto, /El plazo es uno solo para todo el lote y se cuenta desde la primera entrega/);
+  assert.match(c.texto, /8 entregados al firmar: .*; 5 pendientes de entrega: .*, dentro de los 10 días de la primera entrega/);
+  assert.match(c.texto, /valor máximo del lote al precio de rendición: \$104\.000/); // 13 u × $8.000
+  assert.equal(c.resumen.length, 6);
+});
+
+test('sin pendientes el texto no menciona entregas posteriores; acuerdos viejos siguen andando', () => {
+  const b7 = { valorReposicionStand: 30000, valorReposicionMuestra: 8000 };
+  const c = armarContrato(normalizarParams(b7).params, { nombre: 'X' });
+  assert.doesNotMatch(c.texto, /pendientes de entrega/);
+  assert.doesNotMatch(c.texto, /Te quedan por entregar/);
+  assert.equal(unidadesPendientes({ unidIg: 10, unidWpp: 10 }), 0); // params viejos sin pend*
+  assert.equal(unidadesTotales({ unidIg: 10, unidWpp: 10 }), 20);
+  assert.match(normalizarParams({ ...b7, unidIg: 0, unidWpp: 0, pendIg: 5 }).error, /al menos una unidad para entregar al firmar/);
+  assert.match(normalizarParams({ ...b7, pendIg: 5, diasEntregaPendiente: 0 }).error, /cuántos días/);
 });
