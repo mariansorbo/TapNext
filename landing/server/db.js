@@ -331,6 +331,24 @@ await db.executeMultiple(`
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
+  -- Códigos promocionales que tipea el comprador (ver server/codigos-promo.js).
+  -- tipo 'items_gratis' = los productos van a $0 y solo se paga el envío;
+  -- 'pct' = descuento_pct sobre los productos. max_unidades NULL = sin tope.
+  -- Un uso lo ocupa una venta confirmada, o una pendiente de los últimos minutos.
+  CREATE TABLE IF NOT EXISTS codigos_promo (
+    id SERIAL PRIMARY KEY,
+    codigo TEXT UNIQUE NOT NULL,
+    etiqueta TEXT,
+    tipo TEXT NOT NULL DEFAULT 'items_gratis',
+    descuento_pct REAL,
+    max_unidades INTEGER,
+    usos_max INTEGER NOT NULL DEFAULT 1,
+    vence_en TIMESTAMPTZ,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+  ALTER TABLE ventas ADD COLUMN IF NOT EXISTS codigo_promo_id INTEGER REFERENCES codigos_promo(id);
+  ALTER TABLE ventas ADD COLUMN IF NOT EXISTS descuento_codigo INTEGER NOT NULL DEFAULT 0;
   -- Limpieza de una iteración anterior (columnas efímeras, nunca tuvieron datos
   -- de valor): el modo de venta ahora es ventas.promocion_id + vendedor_promo_tokens.
   ALTER TABLE vendedores DROP COLUMN IF EXISTS link_token_2x1;

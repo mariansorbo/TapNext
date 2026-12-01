@@ -46,6 +46,7 @@ import {
 import { enviarCapiPurchase, metaCapiDisponible } from './meta-capi.js';
 import { enviarVentaPap, papDisponible, esPapVisitorId } from './pap.js';
 import { enviarGaPurchase, ga4Disponible, esGaClientId, esGaSessionId } from './ga4.js';
+import { TIPOS_CODIGO, MIN_RESERVA_CODIGO, normalizarCodigo, motivoNoUsable, aplicarCodigo } from './codigos-promo.js';
 import { avisarAdmin, pesos, MIN_AVISO_SIN_PAGO } from './alertas-admin.js';
 import { registrarTap, crearVisitasRouter, registrarAceptacionTyc, esVisitanteId } from './tracking.js';
 import { crearSorteoRouter, crearSorteoAdminRouter } from './sorteo.js';
@@ -1066,6 +1067,47 @@ function preciosConPromo(reservados, promo, montosPorModelo) {
   return reservados.map((r, i) => ({ ...r, precio: precioFinal[i] }));
 }
 
+// ---- Códigos promocionales (ver server/codigos-promo.js) ----
+// Usos que hoy ocupan el código: ventas confirmadas, más las pendientes de otro
+// comprador de los últimos minutos (las del propio comprador no cuentan: si
+// volvió de Mercado Pago sin pagar, puede reintentar con el mismo código).
+async function usosVigentesCodigo(codigoId, compradorId) {
+  const r = await get(
+    `SELECT COUNT(*) AS n FROM ventas
+      WHERE codigo_promo_id = ?
+        AND (estado_pago = 'confirmado'
+             OR (estado_pago = 'pendiente' AND comprador_id <> ? AND fecha > NOW() - INTERVAL '${MIN_RESERVA_CODIGO} minutes'))`,
+    [codigoId, compradorId]
+  );
+  return Number(r?.n || 0);
+}
+
+// Valida el código y calcula los precios finales de las unidades. `precios` =
+// precio de lista por unidad. Devuelve { error } o { codigo, precios, descuento }.
+async function resolverCodigoPromo(codigoRaw, precios, compradorId) {
+  const norm = normalizarCodigo(codigoRaw);
+  const fila = norm ? await get('SELECT * FROM codigos_promo WHERE codigo = ?', [norm]) : null;
+  const motivo = motivoNoUsable(fila, fila ? await usosVigentesCodigo(fila.id, compradorId) : 0);
+  if (motivo) return { error: motivo };
+  return { codigo: fila, ...aplicarCodigo(fila, precios) };
+}
+
+// El wizard lo llama al apretar "Aplicar" en el último paso, para mostrar el
+// descuento. El server lo vuelve a calcular al crear la venta (esto es solo vista).
+app.post('/api/codigos-promo/validar', requireAuth, async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const precios = [];
+  for (const it of items) {
+    const row = await get('SELECT precio FROM precios WHERE modelo = ?', [String(it?.modelo || '').trim()]);
+    if (!row) return res.status(400).json({ error: 'Modelo inválido.' });
+    precios.push(row.precio);
+  }
+  if (!precios.length) return res.status(400).json({ error: 'No hay productos en la compra.' });
+  const r = await resolverCodigoPromo(req.body?.codigo, precios, req.comprador.id);
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.json({ codigo: r.codigo.codigo, descuento: r.descuento, precios: r.precios });
+});
+
 // Consulta pública de un link de promo online (pedido.html?promo=<token>):
 // el wizard lo usa para mostrar el aviso de "sumá N para el descuento", igual
 // que hace /vendedores/:ref/stock con la promo del link presencial.
@@ -1403,7 +1445,22 @@ app.post('/api/ventas', requireAuth, async (req, res) => {
   }
 
   // Resuelve el precio final de cada unidad según la promo (o precio de lista).
-  const conPromo = preciosConPromo(reservados, promo, montosPromo);
+  let conPromo = preciosConPromo(reservados, promo, montosPromo);
+
+  // Código promocional tipeado por el comprador. No se combina con una promo
+  // por link (2x1): una sola rebaja por compra. Se valida acá, con el estado
+  // real de la base — lo que mostró el wizard es solo de referencia.
+  let codigoPromo = null;
+  let descuentoCodigo = 0;
+  const codigoRaw = String(req.body?.codigoPromo || '').trim();
+  if (codigoRaw) {
+    if (promo) return res.status(400).json({ error: 'El código no se puede combinar con otra promo.' });
+    const r = await resolverCodigoPromo(codigoRaw, conPromo.map((c) => c.precio), req.comprador.id);
+    if (r.error) return res.status(400).json({ error: r.error });
+    codigoPromo = r.codigo;
+    descuentoCodigo = r.descuento;
+    conPromo = conPromo.map((c, i) => ({ ...c, precio: r.precios[i] }));
+  }
 
   let vendedorIdVenta = vendedor?.id || null;
   const montoItems = conPromo.reduce((sum, r) => sum + r.precio, 0);
@@ -1435,6 +1492,11 @@ app.post('/api/ventas', requireAuth, async (req, res) => {
     }
   }
   const monto = montoItems + (envioCotizado ? envioCotizado.costo : 0);
+  // Mercado Pago no cobra $0: si el código deja todo gratis y tampoco hay
+  // envío a pagar, no hay nada que cobrar (todavía no soportamos ese caso).
+  if (monto <= 0) {
+    return res.status(400).json({ error: 'Con este código la compra queda sin costo. Agregá un envío con costo o escribinos.' });
+  }
 
   for (const { sticker } of conPromo) {
     await transicionarSticker(sticker.id, { comprador_id: req.comprador.id, estado: 'vendido_pendiente' });
@@ -1460,9 +1522,9 @@ app.post('/api/ventas', requireAuth, async (req, res) => {
   const gaSessionId = esGaSessionId(req.body?.gaSessionId) ? req.body.gaSessionId : null;
 
   const ventaResult = await run(
-    `INSERT INTO ventas (vendedor_id, comprador_id, monto, estado_pago, promocion_id, fbp, fbc, client_ip, client_ua, visitante_id, pap_visitor_id, ga_client_id, ga_session_id)
-     VALUES (?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [vendedorIdVenta, req.comprador.id, monto, promo ? promo.id : null, fbp, fbc, clientIp, clientUa, visitanteId, papVisitorId, gaClientId, gaSessionId]
+    `INSERT INTO ventas (vendedor_id, comprador_id, monto, estado_pago, promocion_id, codigo_promo_id, descuento_codigo, fbp, fbc, client_ip, client_ua, visitante_id, pap_visitor_id, ga_client_id, ga_session_id)
+     VALUES (?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [vendedorIdVenta, req.comprador.id, monto, promo ? promo.id : null, codigoPromo ? codigoPromo.id : null, descuentoCodigo, fbp, fbc, clientIp, clientUa, visitanteId, papVisitorId, gaClientId, gaSessionId]
   );
   const ventaId = ventaResult.lastInsertRowid;
 
@@ -1516,12 +1578,15 @@ app.post('/api/ventas', requireAuth, async (req, res) => {
   }
 
   try {
-    const mpItems = conPromo.map(({ item, precio }) => ({
-      title: `NextTap — ${item.modelo.charAt(0).toUpperCase() + item.modelo.slice(1)}`,
-      quantity: 1,
-      unit_price: precio,
-      currency_id: 'ARS',
-    }));
+    // Las unidades a $0 (código promo) no viajan a MP, que no acepta items gratis.
+    const mpItems = conPromo
+      .filter(({ precio }) => precio > 0)
+      .map(({ item, precio }) => ({
+        title: `NextTap — ${item.modelo.charAt(0).toUpperCase() + item.modelo.slice(1)}`,
+        quantity: 1,
+        unit_price: precio,
+        currency_id: 'ARS',
+      }));
     // Con envío gratis (entrega propia) no hay item de envío: MP no acepta un
     // item de $0.
     if (envioCotizado && envioCotizado.costo > 0) {
@@ -2660,6 +2725,48 @@ app.patch('/api/admin/promo-links/:id', requireAdmin, async (req, res) => {
   if (!link) return res.status(404).json({ error: 'Link no encontrado.' });
   const activo = Boolean(req.body?.activo);
   await run('UPDATE promo_links SET activo = ? WHERE id = ?', [activo, id]);
+  res.json({ ok: true, activo });
+});
+
+// Códigos promocionales (ver server/codigos-promo.js). `usos` cuenta las ventas
+// confirmadas que lo usaron.
+app.get('/api/admin/codigos-promo', requireAdmin, async (req, res) => {
+  const rows = await all(`
+    SELECT c.*, (SELECT COUNT(*) FROM ventas v WHERE v.codigo_promo_id = c.id AND v.estado_pago = 'confirmado') AS usos
+      FROM codigos_promo c ORDER BY c.id DESC`);
+  res.json({ codigos: rows.map((r) => ({ ...r, usos: Number(r.usos) })) });
+});
+
+app.post('/api/admin/codigos-promo', requireAdmin, async (req, res) => {
+  const codigo = normalizarCodigo(req.body?.codigo);
+  if (!codigo) return res.status(400).json({ error: 'Código inválido: 4 a 32 letras, números o guiones.' });
+  const tipo = String(req.body?.tipo || 'items_gratis');
+  if (!TIPOS_CODIGO.includes(tipo)) return res.status(400).json({ error: 'Tipo inválido.' });
+  const pct = tipo === 'pct' ? Number(req.body?.descuentoPct) : null;
+  if (tipo === 'pct' && !(pct > 0 && pct <= 100)) return res.status(400).json({ error: 'descuentoPct debe estar entre 1 y 100.' });
+  const maxUnidades = req.body?.maxUnidades == null || req.body.maxUnidades === '' ? null : Number(req.body.maxUnidades);
+  if (maxUnidades != null && !(Number.isInteger(maxUnidades) && maxUnidades > 0)) return res.status(400).json({ error: 'maxUnidades inválido.' });
+  const usosMax = req.body?.usosMax == null || req.body.usosMax === '' ? 1 : Number(req.body.usosMax);
+  if (!(Number.isInteger(usosMax) && usosMax > 0)) return res.status(400).json({ error: 'usosMax inválido.' });
+  const venceEn = req.body?.venceEn ? new Date(req.body.venceEn) : null;
+  if (venceEn && Number.isNaN(venceEn.getTime())) return res.status(400).json({ error: 'venceEn inválido.' });
+  if (await get('SELECT id FROM codigos_promo WHERE codigo = ?', [codigo])) {
+    return res.status(409).json({ error: 'Ya existe un código igual.' });
+  }
+  const etiqueta = String(req.body?.etiqueta || '').trim().slice(0, 120) || null;
+  await run(
+    `INSERT INTO codigos_promo (codigo, etiqueta, tipo, descuento_pct, max_unidades, usos_max, vence_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [codigo, etiqueta, tipo, pct, maxUnidades, usosMax, venceEn ? venceEn.toISOString() : null]
+  );
+  res.status(201).json({ ok: true, codigo });
+});
+
+app.patch('/api/admin/codigos-promo/:id', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await get('SELECT id FROM codigos_promo WHERE id = ?', [id]))) return res.status(404).json({ error: 'Código no encontrado.' });
+  const activo = Boolean(req.body?.activo);
+  await run('UPDATE codigos_promo SET activo = ? WHERE id = ?', [activo, id]);
   res.json({ ok: true, activo });
 });
 

@@ -758,12 +758,60 @@ function gaCarrito() {
   return { currency: 'ARS', value, items, ...(shipping && { shipping }) };
 }
 
+// Código promocional aplicado en el último paso ({ codigo, descuento, unidades }).
+// Es solo vista: el server lo vuelve a validar y calcular al crear la venta.
+let codigoAplicado = null;
+const codigoEls = {
+  input: document.getElementById('codigo-input'),
+  aplicar: document.getElementById('codigo-aplicar'),
+  status: document.getElementById('codigo-status'),
+};
+
+function resetCodigo() {
+  codigoAplicado = null;
+  if (!codigoEls.input) return;
+  codigoEls.input.value = (new URLSearchParams(window.location.search).get('codigo') || '').trim();
+  codigoEls.status.textContent = '';
+  codigoEls.status.className = 'modal-status';
+}
+
+codigoEls.aplicar?.addEventListener('click', async () => {
+  const codigo = codigoEls.input.value.trim();
+  if (!codigo) return;
+  codigoEls.aplicar.disabled = true;
+  try {
+    const items = state.cart.map((item) => ({ modelo: item.modelId }));
+    const r = await api('/codigos-promo/validar', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${state.authToken}` },
+      body: JSON.stringify({ codigo, items }),
+    });
+    codigoAplicado = { codigo: r.codigo, descuento: r.descuento, unidades: state.cart.length };
+    codigoEls.status.textContent = `✓ Código ${r.codigo} aplicado.`;
+    codigoEls.status.className = 'modal-status is-success';
+  } catch (err) {
+    codigoAplicado = null;
+    codigoEls.status.textContent = err.message;
+    codigoEls.status.className = 'modal-status is-error';
+  } finally {
+    codigoEls.aplicar.disabled = false;
+    renderSummary();
+  }
+});
+
 function renderSummary() {
   state.contacto = whatsappInput.value.trim();
+  // Si cambió el carrito después de aplicar el código, el descuento viejo no vale.
+  if (codigoAplicado && codigoAplicado.unidades !== state.cart.length) {
+    codigoAplicado = null;
+    codigoEls.status.textContent = 'Cambiaste la compra: volvé a aplicar el código.';
+    codigoEls.status.className = 'modal-status is-error';
+  }
 
   const totalItems = state.cart.reduce((sum, item) => sum + getPrecio(item.modelId), 0);
   const costoEnvio = state.envio.habilitado && state.envio.costo ? state.envio.costo : 0;
-  const total = totalItems + costoEnvio;
+  const descuentoCodigo = codigoAplicado ? codigoAplicado.descuento : 0;
+  const total = totalItems - descuentoCodigo + costoEnvio;
   // El carrito son N unidades del mismo combo (paso 1) — se agrupa para el resumen.
   const groups = [];
   state.cart.forEach((item) => {
@@ -782,6 +830,7 @@ function renderSummary() {
         return `<div><span class="inline-icon">${fn ? fn.icon : ''}</span> <b>${model.label} · ${fn ? fn.label : item.functionId}</b>${item.qty > 1 ? ` ×${item.qty}` : ''} — $${(precio * item.qty).toLocaleString('es-AR')}</div>`;
       })
       .join('')}
+    ${descuentoCodigo ? `<div><span class="inline-icon">🎟️</span> <b>Código ${codigoAplicado.codigo}</b> — −$${descuentoCodigo.toLocaleString('es-AR')}</div>` : ''}
     ${costoEnvio ? `<div><span class="inline-icon">📦</span> <b>Envío a domicilio</b> — $${costoEnvio.toLocaleString('es-AR')}</div>` : ''}
     ${state.envio.habilitado && state.envio.gratis ? `<div><span class="inline-icon">📦</span> <b>Envío gratis</b> — te lo llevamos en mano en hasta ${state.envio.entregaPropia?.plazoDiasHabiles || 7} días hábiles (un solo intento; si no estás, el reenvío por correo lo pagás vos)</div>` : ''}
     <div><b>${verif.nombre}:</b> ${state.contacto}</div>
@@ -805,6 +854,7 @@ function openWizard() {
   }
   renderCombos();
   tycCheckbox.checked = false;
+  resetCodigo();
   whatsappInput.value = '';
   whatsappInput.disabled = false;
   sendOtpButton.disabled = true;
@@ -896,6 +946,7 @@ payButton.addEventListener('click', async () => {
       items,
       vendedorToken: vendorToken || '',
       promoToken: promoToken || '',
+      codigoPromo: codigoAplicado ? codigoAplicado.codigo : '',
       fbp: leerCookie('_fbp'),
       fbc: leerCookie('_fbc'),
       // Clic de afiliado de Post Affiliate Pro (cookie de src/pap.js).
