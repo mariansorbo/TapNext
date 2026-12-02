@@ -4872,7 +4872,10 @@ app.post('/api/activacion/:codigo', routerThrottle, async (req, res) => {
   const modelo = sticker.modelo || 'llavero';
   const precioRow = await get('SELECT precio FROM precios WHERE modelo = ?', [modelo]);
   if (!precioRow) return res.status(409).json({ error: `No hay precio definido para ${modelo}.` });
-  const precio = Number(precioRow.precio);
+  // TEMPORAL — prueba de pago real de $500 solo para este llavero. QUITAR después de probar.
+  const PRECIO_PRUEBA = { wi9xnh: 500 };
+  const precioPrueba = PRECIO_PRUEBA[sticker.codigo_publico];
+  const precio = precioPrueba ?? Number(precioRow.precio);
   // Liberada con pago: se atribuye al vendedor de la liberación si tiene uno.
   const vendedorId = (liberada && liberada.vendedor_id) || (await vendedorEspecialId());
 
@@ -4886,6 +4889,11 @@ app.post('/api/activacion/:codigo', routerThrottle, async (req, res) => {
   if (venta) {
     if (venta.comprador_id !== comprador.id) {
       await run('UPDATE ventas SET comprador_id = ? WHERE id = ?', [comprador.id, venta.id]);
+    }
+    if (precioPrueba != null) {
+      // TEMPORAL (prueba de $500): la venta reutilizada queda con el monto de prueba.
+      await run('UPDATE ventas SET monto = ? WHERE id = ?', [precio, venta.id]);
+      await run('UPDATE venta_items SET monto = ? WHERE venta_id = ?', [precio, venta.id]);
     }
     await transicionarSticker(sticker.id, {
       comprador_id: comprador.id,
