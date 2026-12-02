@@ -6,8 +6,8 @@
   <title>tap — Admin</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="/privado/admin/a/admin-DFU4kJFU.js"></script>
-  <link rel="stylesheet" crossorigin href="/privado/admin/a/admin-C1BhIxrG.css">
+  <script type="module" crossorigin src="/privado/admin/a/admin-DrDy8SZa.js"></script>
+  <link rel="stylesheet" crossorigin href="/privado/admin/a/admin-CC33i1Tv.css">
 </head>
 <body>
 
@@ -57,6 +57,9 @@
         <div class="admin-head-actions">
           <button type="button" class="admin-add-btn" id="open-grabar-button" title="Programar chips NFC en tanda desde el celular (Chrome Android). El registro se crea al leer y grabar cada chip.">
             <span class="add-icon">🔧</span> Grabar chips NFC
+          </button>
+          <button type="button" class="admin-add-btn" id="open-wifi-button" title="Graba el Wi-Fi (red y contraseña) directo en un chip, para que un Android se conecte al acercarlo sin internet. Reemplaza lo que tenga el chip. Chrome en Android o la app Demo.">
+            <span class="add-icon">📶</span> Grabar Wi-Fi
           </button>
           <button type="button" class="admin-add-btn" id="open-despacho-button" title="Entrega presencial: dejá el lector escaneando, tapeá cualquier llavero del combo y el panel te dice a quién entregárselo (código de retiro). Chrome en Android.">
             <span class="add-icon">🚚</span> Entrega
@@ -783,6 +786,27 @@
       <input type="text" id="despacho-manual-codigo" placeholder="o ingresá el código del chip a mano">
       <button type="button" class="btn-ghost" id="despacho-manual-btn">Buscar</button>
     </div>
+  </div>
+</div>
+
+
+<div class="modal-overlay" id="wifi-modal-overlay">
+  <div class="modal">
+    <button type="button" class="modal-close" id="wifi-modal-close">✕</button>
+    <h3>Grabar Wi-Fi en un chip</h3>
+    <p class="modal-sub">Guarda la red y la contraseña <b>dentro del chip</b>: un Android la lee al acercarlo y ofrece conectarse, aunque no tenga datos. iPhone no la lee por NFC. <b>Reemplaza lo que tenga el chip</b> (también el link de NextTap) y la contraseña queda legible con cualquier app de NFC. No sirve para chips ya bloqueados con clave.</p>
+    <div class="modal-form">
+      <label>
+        <span>Nombre de la red (Wi-Fi)</span>
+        <input type="text" id="wifi-ssid" maxlength="32" autocomplete="off" placeholder="MiRed">
+      </label>
+      <label>
+        <span>Contraseña (vacía si la red es abierta)</span>
+        <input type="text" id="wifi-password" maxlength="63" autocomplete="off" placeholder="Entre 8 y 63 caracteres">
+      </label>
+    </div>
+    <button type="button" class="btn-primary modal-submit" id="wifi-grabar">Acercar chip y grabar</button>
+    <p class="modal-status" id="wifi-status"></p>
   </div>
 </div>
 
