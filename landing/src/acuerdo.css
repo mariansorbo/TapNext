@@ -59,3 +59,11 @@ select, input[type=date], input[type=number] { background: var(--surface-2); bor
 .ac-mov--anulado b { text-decoration: line-through; }
 .ac-mov-acc { display: grid; gap: 8px; margin-top: 4px; }
 .ac-btn--sec { background: var(--surface); border: 1px solid var(--line); color: var(--paper); }
+
+/* Firma: campos nuevos */
+.ac-ayuda { color: var(--paper-dim); font-size: 13px; margin: 0; line-height: 1.45; }
+label .ac-ayuda { font-weight: 400; }
+.ac-muestras { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 4px 0 16px; background: var(--surface-2); }
+.ac-muestras[hidden] { display: none; }
+.ac-muestras label { margin-bottom: 0; }
+#ac-muestras-cuenta form { display: grid; gap: 4px; margin-top: 10px; }

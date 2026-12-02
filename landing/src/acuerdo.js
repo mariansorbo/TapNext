@@ -66,6 +66,11 @@ async function cargar() {
     `Entiendo que los llaveros que no devuelva, devuelva activados, dañados o con defectos los pago como vendidos (${d.precioRendicionTexto} c/u).`;
   $('ac-nombre').value = '';
   $('ac-local').value = d.comercio;
+  // Lo que cargó NextTap viene precargado: el comercio lo confirma o lo corrige.
+  $('ac-razon').value = d.prefill?.razonSocial || d.comercio;
+  $('ac-domicilio').value = d.prefill?.domicilio || '';
+  $('ac-muestras-caja').hidden = !d.datosMuestras;
+  $('ac-c1-texto').textContent = `Leí y acepto el acuerdo y el anexo, incluida la cláusula 11 (confidencialidad, no copia y exclusividad en todos mis locales)${d.avalPersonal ? ' y la 13 (firmo también a título personal)' : ''}.`;
   mostrar('ac-paso-verificar');
 }
 
@@ -119,6 +124,12 @@ async function firmar(e) {
       documento: $('ac-documento').value,
       local: $('ac-local').value,
       domicilio: $('ac-domicilio').value,
+      razonSocial: $('ac-razon').value,
+      caracter: $('ac-caracter').value,
+      cuitNegocio: $('ac-cuit-negocio').value,
+      otrosLocales: $('ac-otros-locales').value,
+      muestraWpp: $('ac-muestra-wpp').value,
+      muestraAlias: $('ac-muestra-alias').value,
       mailCopia: $('ac-mailcopia').value,
       firmaNombre: $('ac-firma').value,
       aceptaContrato: $('ac-c1').checked,
@@ -233,6 +244,12 @@ function pintarCuenta(d) {
     ? d.movimientos.slice().reverse().map(movimientoHtml).join('')
     : '<p class="ac-cuenta-aviso">Todavía no hay movimientos.</p>';
   $('ac-pago-caja').hidden = d.estado !== 'pagado';
+  const puedeMuestras = d.datosMuestras && (d.estado === 'firmado' || d.estado === 'pagado');
+  $('ac-muestras-cuenta').hidden = !puedeMuestras;
+  $('ac-muestras-actual').textContent =
+    d.muestras.wpp || d.muestras.alias
+      ? `Ahora cargados: WhatsApp ${d.muestras.wpp || '—'} · transferencia ${d.muestras.alias || '—'}.`
+      : 'Todavía no cargaste nada: las muestras muestran el contacto de NextTap.';
   $('ac-pago-fecha').value = new Date().toLocaleDateString('en-CA');
   mostrar('ac-paso-cuenta');
 }
@@ -271,6 +288,19 @@ $('ac-gate-reenviar').addEventListener('click', pedirCodigoGate);
 $('ac-gate-verificar').addEventListener('click', verificarGate);
 $('ac-gate-codigo').addEventListener('keydown', (e) => e.key === 'Enter' && verificarGate());
 $('ac-pago-form').addEventListener('submit', avisarPago);
+$('ac-muestras-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  estado('ac-cuenta-estado', 'Guardando…');
+  try {
+    await api('/muestras', { wpp: $('ac-cuenta-muestra-wpp').value, alias: $('ac-cuenta-muestra-alias').value });
+    $('ac-cuenta-muestra-wpp').value = '';
+    $('ac-cuenta-muestra-alias').value = '';
+    await cargarCuenta();
+    estado('ac-cuenta-estado', 'Listo: NextTap programa tus muestras con esos datos.', 'ok');
+  } catch (err) {
+    estado('ac-cuenta-estado', err.message, 'error');
+  }
+});
 $('ac-paso-cuenta').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;

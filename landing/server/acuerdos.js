@@ -154,6 +154,15 @@ export async function inicializarAcuerdos(db) {
     -- Columnas agregadas después (van al final: las tablas ya tienen que existir).
     ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS canal TEXT NOT NULL DEFAULT 'email'; -- email | whatsapp
     ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS saldado_en TIMESTAMPTZ;
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS domicilio_previo TEXT; -- lo precarga el admin; el comercio lo confirma al firmar
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS muestra_wpp TEXT;
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS muestra_alias TEXT;
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS muestra_actualizado_en TIMESTAMPTZ;
+    ALTER TABLE acuerdos ADD COLUMN IF NOT EXISTS muestra_actualizado_por TEXT;
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS razon_social TEXT;
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS caracter TEXT; -- titular | representante
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS cuit_negocio TEXT;
+    ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS otros_locales TEXT;
     ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS mail_copia TEXT; -- adónde se mandó la copia
     ALTER TABLE acuerdo_firmas ADD COLUMN IF NOT EXISTS nombre_verificacion TEXT; -- nombre que dio al pedir el código
     ALTER TABLE acuerdo_otp ADD COLUMN IF NOT EXISTS nombre TEXT;
@@ -179,6 +188,35 @@ const metaDe = (req) => ({
   ip: String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim(),
   ua: String(req.headers['user-agent'] || '').slice(0, 200),
 });
+
+// Datos que el comercio quiere mostrar en sus llaveros de muestra (WhatsApp y datos de transferencia).
+// Los puede cargar él al firmar o desde su cuenta, o el admin si se los pasa por chat. La muestra de
+// Instagram no entra acá: la maneja el admin.
+const muestrasDe = (a) => ({
+  wpp: a.muestra_wpp || null,
+  alias: a.muestra_alias || null,
+  actualizadoEn: a.muestra_actualizado_en || null,
+  por: a.muestra_actualizado_por || null,
+});
+const mensajeMuestras = (url) =>
+  `Hola! Para programar tus llaveros de muestra necesito el WhatsApp y los datos de transferencia (alias o CBU y titular) que querés que muestren. Podés cargarlos vos desde tu cuenta (${url}) o pasármelos por acá. Ojo: lo que pongas queda visible para cualquiera que apoye el celular en el llavero de muestra.`;
+
+// Valida lo que mandaron para las muestras. { wpp, alias } normalizados (cualquiera puede ser null) o { error }.
+function normalizarMuestras(wppRaw, aliasRaw) {
+  const w = String(wppRaw || '').trim();
+  const alias = String(aliasRaw || '').trim().slice(0, 160) || null;
+  const wpp = w ? normalizarWhatsapp(w) : null;
+  if (w && !wpp) return { error: 'No entiendo el WhatsApp de la muestra. Ponelo con código de área, sin 0 ni 15 (ej. 11 2263 6101).' };
+  return { wpp, alias };
+}
+
+async function escribirMuestras(db, acuerdoId, { wpp, alias }, por) {
+  await db.execute({
+    sql: `UPDATE acuerdos SET muestra_wpp = COALESCE(?, muestra_wpp), muestra_alias = COALESCE(?, muestra_alias),
+          muestra_actualizado_en = NOW(), muestra_actualizado_por = ? WHERE id = ?`,
+    args: [wpp, alias, por, acuerdoId],
+  });
+}
 
 // A quién abrirle el chat de WhatsApp Web: el contacto si es WhatsApp; si no, el teléfono opcional.
 const whatsappDe = (a) => (a.canal === 'whatsapp' ? a.email : normalizarWhatsapp(a.telefono));
@@ -239,6 +277,7 @@ export function crearAcuerdosAdminRouter(deps) {
   router.post('/acuerdos', async (req, res) => {
     const comercio = String(req.body?.comercio || '').trim();
     const telefono = String(req.body?.telefono || '').trim() || null;
+    const domicilioPrevio = String(req.body?.domicilio || '').trim().slice(0, 200) || null;
     if (comercio.length < 2) return res.status(400).json({ error: 'Poné el nombre del comercio.' });
     const contacto = normalizarContacto(req.body?.contacto ?? req.body?.email);
     if (contacto.error) return res.status(400).json({ error: contacto.error });
@@ -247,8 +286,8 @@ export function crearAcuerdosAdminRouter(deps) {
     const dias = Math.min(60, Math.max(1, Number(req.body?.diasValidez) || DIAS_VALIDEZ_DEFAULT));
     const token = randomBytes(12).toString('hex');
     const [fila] = await q(
-      `INSERT INTO acuerdos (token, comercio, email, canal, telefono, params_json, expira) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [token, comercio, contacto.destino, contacto.canal, telefono, JSON.stringify(norm.params), enMinutos(dias * 1440)]
+      `INSERT INTO acuerdos (token, comercio, email, canal, telefono, domicilio_previo, params_json, expira) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [token, comercio, contacto.destino, contacto.canal, telefono, domicilioPrevio, JSON.stringify(norm.params), enMinutos(dias * 1440)]
     );
     const url = link(token);
     const p = norm.params;
@@ -276,6 +315,8 @@ export function crearAcuerdosAdminRouter(deps) {
       diaCobro: diaCobroDe(params),
       firma,
       cuenta: conCuenta ? cuentaSrv.vistaDe(a, params, await cuentaSrv.movimientos(a.id), 'admin') : null,
+      muestras: muestrasDe(a),
+      mensajeMuestras: mensajeMuestras(url),
     });
   });
 
@@ -303,6 +344,15 @@ export function crearAcuerdosAdminRouter(deps) {
     conAcuerdo(req, res, (a, p) => cuentaSrv.confirmar(a, p, req.params.mid, 'admin', metaDe(req))));
   router.post('/acuerdos/:id/movimientos/:mid/anular', (req, res) =>
     conAcuerdo(req, res, (a) => cuentaSrv.anular(a, req.params.mid, 'admin', req.body?.motivo)));
+  router.post('/acuerdos/:id/muestras', (req, res) =>
+    conAcuerdo(req, res, async (a) => {
+      if (!['firmado', 'pagado'].includes(a.estado)) return { status: 409, body: { error: 'Solo se cargan después de la firma.' } };
+      const m = normalizarMuestras(req.body?.wpp, req.body?.alias);
+      if (m.error) return { status: 400, body: { error: m.error } };
+      if (!m.wpp && !m.alias) return { status: 400, body: { error: 'Cargá el WhatsApp o los datos de transferencia.' } };
+      await escribirMuestras(db, a.id, m, 'admin');
+      return { status: 200, body: { ok: true } };
+    }));
   router.post('/acuerdos/:id/liquidar', (req, res) =>
     conAcuerdo(req, res, (a, p) => cuentaSrv.liquidar(a, p, { nota: req.body?.nota, meta: metaDe(req) })));
 
@@ -351,6 +401,10 @@ export function crearAcuerdosPublicoRouter(deps) {
       diasEntregaPendiente: req.params_.diasEntregaPendiente,
       precioRendicionTexto: pesos(req.params_.precioRendicion),
       anticipoTexto: pesos(req.params_.anticipo),
+      // Lo que cargó el admin: el comercio lo confirma o corrige al firmar.
+      prefill: { razonSocial: a.comercio, domicilio: a.domicilio_previo || '' },
+      datosMuestras: req.params_.muestras > 0 && /whatsapp|transferencia/i.test(req.params_.muestrasDetalle || ''),
+      avalPersonal: req.params_.avalPersonal !== false,
       firmable,
     });
   });
@@ -430,6 +484,14 @@ export function crearAcuerdosPublicoRouter(deps) {
     if (nombre.length < 5 || !nombre.includes(' ')) return res.status(400).json({ error: 'Escribí tu nombre y apellido completos.' });
     if (documento.length < 7 || documento.length > 11) return res.status(400).json({ error: 'Revisá el DNI o CUIT.' });
     if (domicilio.length < 5) return res.status(400).json({ error: 'Completá el domicilio del local.' });
+    const razonSocial = String(b.razonSocial || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+    if (razonSocial.length < 2) return res.status(400).json({ error: 'Poné el nombre o la razón social del negocio.' });
+    if (!['titular', 'representante'].includes(b.caracter)) return res.status(400).json({ error: 'Elegí si sos titular del negocio o lo firmás en representación.' });
+    const cuitNegocio = String(b.cuitNegocio || '').replace(/\D/g, '');
+    if (cuitNegocio && cuitNegocio.length !== 11) return res.status(400).json({ error: 'El CUIT del negocio tiene que tener 11 números.' });
+    const otrosLocales = String(b.otrosLocales || '').trim().replace(/\s+/g, ' ').slice(0, 500);
+    const muestras = normalizarMuestras(b.muestraWpp, b.muestraAlias);
+    if (muestras.error) return res.status(400).json({ error: muestras.error });
     if (!(b.aceptaContrato === true && b.aceptaStock === true && b.aceptaFirma === true))
       return res.status(400).json({ error: 'Tenés que tildar las tres casillas.' });
     if (normNombre(b.firmaNombre || '') !== normNombre(nombre))
@@ -438,7 +500,7 @@ export function crearAcuerdosPublicoRouter(deps) {
     // Si verificó por WhatsApp no tenemos su mail: lo pedimos para mandarle la copia.
     const mailCopia = a.canal === 'whatsapp' ? String(b.mailCopia || '').trim().toLowerCase() : a.email;
     if (!emailValido(mailCopia)) return res.status(400).json({ error: 'Poné un mail válido para mandarte la copia del acuerdo.' });
-    const contrato = armarContrato(req.params_, { nombre, documento, domicilio, local, canal: a.canal });
+    const contrato = armarContrato(req.params_, { nombre, documento, domicilio, local, canal: a.canal, razonSocial, caracter: b.caracter, cuitNegocio, otrosLocales });
     // Primero cambia el estado (UPDATE condicional): dos firmas simultáneas no pasan las dos.
     const r = await db.execute({
       sql: `UPDATE acuerdos SET estado = 'firmado', firmado_en = NOW() WHERE id = ? AND estado = 'enviado'`,
@@ -447,11 +509,12 @@ export function crearAcuerdosPublicoRouter(deps) {
     if (!r.rowsAffected) return res.status(409).json({ error: 'Este acuerdo ya fue firmado.' });
     const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
     await q(
-      `INSERT INTO acuerdo_firmas (acuerdo_id, nombre, documento, domicilio, local_nombre, firma_nombre, texto_version, texto_hash, texto_firmado, email_verificado, mail_copia, nombre_verificacion, ip, user_agent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [a.id, nombre, documento, domicilio, local, String(b.firmaNombre).trim(), contrato.version, contrato.hash, contrato.texto, a.email, mailCopia, ses.nombre || null, ip, String(req.headers['user-agent'] || '').slice(0, 300)]
+      `INSERT INTO acuerdo_firmas (acuerdo_id, nombre, documento, domicilio, local_nombre, firma_nombre, texto_version, texto_hash, texto_firmado, email_verificado, mail_copia, nombre_verificacion, razon_social, caracter, cuit_negocio, otros_locales, ip, user_agent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [a.id, nombre, documento, domicilio, local, String(b.firmaNombre).trim(), contrato.version, contrato.hash, contrato.texto, a.email, mailCopia, ses.nombre || null, razonSocial, b.caracter, cuitNegocio || null, otrosLocales || null, ip, String(req.headers['user-agent'] || '').slice(0, 300)]
     );
     await q(`DELETE FROM acuerdo_sesiones WHERE acuerdo_id = ?`, [a.id]);
+    if (muestras.wpp || muestras.alias) await escribirMuestras(db, a.id, muestras, 'comercio');
 
     const p = req.params_;
     // Copia por mail al comercio (con el texto completo firmado) y aviso al admin. Best-effort.
@@ -492,6 +555,8 @@ export function crearAcuerdosPublicoRouter(deps) {
       anticipoTexto: pesos(p.anticipo),
       precioRendicionTexto: pesos(p.precioRendicion),
       diaCobro: diaCobroDe(p),
+      muestras: muestrasDe(a),
+      datosMuestras: p.muestras > 0 && /whatsapp|transferencia/i.test(p.muestrasDetalle || ''),
       ...vista,
     });
   });
@@ -510,6 +575,16 @@ export function crearAcuerdosPublicoRouter(deps) {
       por: 'comercio',
       meta: metaDe(req),
     })));
+  router.post('/:token/muestras', cargar, conSesion, async (req, res) => {
+    const a = req.acuerdo;
+    if (!['firmado', 'pagado'].includes(a.estado)) return res.status(409).json({ error: 'Ya no se pueden cambiar los datos de las muestras.' });
+    const m = normalizarMuestras(req.body?.wpp, req.body?.alias);
+    if (m.error) return res.status(400).json({ error: m.error });
+    if (!m.wpp && !m.alias) return res.status(400).json({ error: 'Cargá el WhatsApp o los datos de transferencia.' });
+    await escribirMuestras(db, a.id, m, 'comercio');
+    avisarAdmin({ asunto: `📲 Datos de muestras — ${a.comercio}`, lineas: [`${a.comercio} cargó los datos de sus llaveros de muestra.`, `WhatsApp: ${m.wpp || '—'}`, `Datos de transferencia: ${m.alias || '—'}`, 'Los ves en el detalle del acuerdo.'] }).catch(() => {});
+    res.json({ ok: true });
+  });
 
   return router;
 }

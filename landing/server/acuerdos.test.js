@@ -48,7 +48,7 @@ test('defaults: coinciden con lo acordado', () => {
 
 test('cláusula 11: exclusividad, plazos y penalidad opcional', () => {
   const base2 = { valorReposicionStand: 30000, valorReposicionMuestra: 8000 };
-  const a = armarContrato(normalizarParams(base2).params).texto;
+  const a = armarContrato(normalizarParams({ ...base2, penalidad: 0 }).params).texto;
   assert.match(a, /11\. Confidencialidad, no copia y exclusividad/);
   assert.match(a, /12 meses después/);
   assert.match(a, /24 meses después/);
@@ -89,8 +89,8 @@ test('cláusula 11: con penalidad deja asentado el reconocimiento del daño (y s
   const con = armarContrato(normalizarParams({ ...b3, penalidad: 10000000 }).params);
   assert.match(con.texto, /excede ampliamente el valor del lote/);
   assert.match(con.texto, /estimación razonable de ese perjuicio/);
-  assert.equal(con.version, 5);
-  assert.doesNotMatch(armarContrato(normalizarParams(b3).params).texto, /excede ampliamente/);
+  assert.equal(con.version, 6);
+  assert.doesNotMatch(armarContrato(normalizarParams({ ...b3, penalidad: 0 }).params).texto, /excede ampliamente/);
 });
 
 import { fechaLarga, sumarDias } from './acuerdos-texto.js';
@@ -120,7 +120,7 @@ test('sin fechaEntrega: el día de cobro queda atado a la constancia de recepci�
   assert.match(c.texto, /La mora es automática/);
   assert.match(c.texto, /13\. Disposiciones generales/);
   assert.match(c.texto, /14\. Jurisdicción/);
-  assert.equal(c.version, 5);
+  assert.equal(c.version, 6);
 });
 
 import { unidadesTotales } from './acuerdos-texto.js';
@@ -171,4 +171,49 @@ test('sin pendientes el texto no menciona entregas posteriores; acuerdos viejos 
   assert.equal(unidadesTotales({ unidIg: 10, unidWpp: 10 }), 20);
   assert.match(normalizarParams({ ...b7, unidIg: 0, unidWpp: 0, pendIg: 5 }).error, /al menos una unidad para entregar al firmar/);
   assert.match(normalizarParams({ ...b7, pendIg: 5, diasEntregaPendiente: 0 }).error, /cuántos días/);
+});
+
+test('defaults: multa de 10 millones, muestras de los tres tipos y aval personal', () => {
+  const base8 = { valorReposicionStand: 30000, valorReposicionMuestra: 8000 };
+  const { params } = normalizarParams(base8);
+  assert.equal(params.penalidad, 10000000);
+  assert.equal(params.avalPersonal, true);
+  assert.match(params.muestrasDetalle, /Instagram.*WhatsApp.*Datos de transferencia/);
+  const t = armarContrato(params, { nombre: 'X' }).texto;
+  assert.match(t, /penalidad de \$10\.000\.000/);
+  assert.match(t, /3 llaveros de muestra \(1 de Instagram, 1 de WhatsApp y 1 de Datos de transferencia\)/);
+  assert.equal(normalizarParams({ ...base8, penalidad: 0 }).params.penalidad, null); // 0 = sin multa
+});
+
+test('muestras: se explica que WhatsApp y transferencia pueden llevar los datos del comercio (sin hablar de la de Instagram)', () => {
+  const base9 = { valorReposicionStand: 30000, valorReposicionMuestra: 8000 };
+  const t = armarContrato(normalizarParams(base9).params, { nombre: 'X' }).texto;
+  assert.match(t, /muestras de WhatsApp y de Datos de transferencia pueden llevar los datos del Comercio/);
+  assert.match(t, /Hasta que los informe, esas muestras muestran el contacto de NextTap/);
+  assert.match(t, /visible para cualquiera que apoye un celular/);
+  assert.doesNotMatch(t, /perfil/i); // lo de Instagram no se explica
+  // sin muestras de esos tipos no hay explicación
+  const sin = armarContrato(normalizarParams({ ...base9, muestras: 0 }).params, { nombre: 'X' }).texto;
+  assert.doesNotMatch(sin, /pueden llevar los datos del Comercio/);
+});
+
+test('quién firma: razón social, carácter y CUIT en la cláusula 1', () => {
+  const p = normalizarParams({ valorReposicionStand: 1, valorReposicionMuestra: 1 }).params;
+  const t = armarContrato(p, { nombre: 'Ana Gómez', documento: '30111222', razonSocial: 'Servicio Técnico Cronos', caracter: 'titular', cuitNegocio: '30712345678', domicilio: 'Calle Falsa 123' }).clausulas[0].texto;
+  assert.match(t, /Ana Gómez, DNI\/CUIT 30111222, titular de «Servicio Técnico Cronos» \(CUIT 30712345678\), con domicilio en Calle Falsa 123/);
+  const rep = armarContrato(p, { nombre: 'Ana Gómez', documento: '30111222', razonSocial: 'Cronos SRL', caracter: 'representante' }).clausulas[0].texto;
+  assert.match(rep, /en representación de «Cronos SRL»/);
+});
+
+test('varios locales: la exclusividad y la prohibición de copiar alcanzan a todos, y se firma también a título personal', () => {
+  const p = normalizarParams({ valorReposicionStand: 1, valorReposicionMuestra: 1 }).params;
+  const t = armarContrato(p, { nombre: 'X', otrosLocales: 'Av. Mitre 100 (Avellaneda) y Belgrano 55 (Lanús)' }).texto;
+  assert.match(t, /todos los locales, sucursales, puntos de venta y negocios del Comercio, de quien firma y de las personas o sociedades que los controlen/);
+  assert.match(t, /El Comercio informa además estos locales: Av\. Mitre 100 \(Avellaneda\) y Belgrano 55 \(Lanús\)/);
+  assert.match(t, /en ninguno de esos locales, junto con los de NextTap ni por separado/);
+  assert.match(t, /solo en el local informado; para llevarlos a otro local hace falta autorización escrita/);
+  assert.match(t, /obligado solidario \(sin beneficio de excusión ni de división\)/);
+  const sinAval = armarContrato(normalizarParams({ valorReposicionStand: 1, valorReposicionMuestra: 1, avalPersonal: false }).params, { nombre: 'X' }).texto;
+  assert.doesNotMatch(sinAval, /obligado solidario/);
+  assert.doesNotMatch(armarContrato(p, { nombre: 'X' }).texto, /informa además estos locales/);
 });

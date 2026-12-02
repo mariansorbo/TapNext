@@ -56,11 +56,26 @@
       <label>Nombre y apellido<input id="ac-nombre" autocomplete="name" required></label>
       <label>DNI o CUIT<input id="ac-documento" inputmode="numeric" required></label>
       <label>Nombre del local<input id="ac-local"></label>
+      <label>Nombre o razón social del negocio<input id="ac-razon" autocomplete="organization" required></label>
+      <label>Firmás como
+        <select id="ac-caracter">
+          <option value="titular">Titular del negocio</option>
+          <option value="representante">En representación del negocio (socio, apoderado)</option>
+        </select>
+      </label>
+      <label>CUIT del negocio (opcional)<input id="ac-cuit-negocio" inputmode="numeric" placeholder="30-12345678-9"></label>
+      <label>Otros locales de la misma marca (opcional)<input id="ac-otros-locales" maxlength="500" placeholder="Si tenés más locales, anotá dónde están"><small class="ac-ayuda">El acuerdo los alcanza igual, estén o no anotados.</small></label>
       <label>Domicilio del local<input id="ac-domicilio" autocomplete="street-address" required></label>
+      <div id="ac-muestras-caja" class="ac-muestras" hidden>
+        <b>Tus llaveros de muestra (opcional)</b>
+        <p class="ac-ayuda">Los de WhatsApp y de datos de transferencia pueden mostrar tus datos. Si no los cargás ahora, muestran el contacto de NextTap y los podés cargar después desde tu cuenta, o pasárselos a NextTap por WhatsApp. Ojo: lo que pongas lo ve cualquiera que apoye el celular en la muestra.</p>
+        <label>WhatsApp para la muestra<input id="ac-muestra-wpp" inputmode="tel" placeholder="11 2263 6101"></label>
+        <label>Datos de transferencia para la muestra<input id="ac-muestra-alias" maxlength="160" placeholder="Alias o CBU y titular"></label>
+      </div>
       <label id="ac-mailcopia-caja" hidden>Tu mail (para mandarte la copia del acuerdo)<input id="ac-mailcopia" type="email" autocomplete="email"></label>
 
       <div class="ac-checks">
-        <label class="ac-check"><input type="checkbox" id="ac-c1"><span>Leí y acepto el acuerdo y el anexo, incluida la cláusula 11 (confidencialidad, no copia y exclusividad).</span></label>
+        <label class="ac-check"><input type="checkbox" id="ac-c1"><span id="ac-c1-texto">Leí y acepto el acuerdo y el anexo, incluida la cláusula 11 (confidencialidad, no copia y exclusividad).</span></label>
         <label class="ac-check"><input type="checkbox" id="ac-c2"><span id="ac-c2-texto"></span></label>
         <label class="ac-check"><input type="checkbox" id="ac-c3"><span id="ac-c3-texto">Acepto firmar electrónicamente y que mi mail verificado es mi domicilio para notificaciones.</span></label>
       </div>
@@ -105,6 +120,16 @@
     <h1>Tu cuenta</h1>
     <p class="ac-cuenta-aviso" id="ac-cuenta-aviso"></p>
     <dl class="ac-dl" id="ac-cuenta-resumen"></dl>
+    <details class="ac-detalle" id="ac-muestras-cuenta" hidden>
+      <summary>Datos de tus llaveros de muestra</summary>
+      <p class="ac-ayuda">Los de WhatsApp y de datos de transferencia pueden mostrar tus datos; hasta que los cargues muestran el contacto de NextTap. Lo que pongas lo ve cualquiera que apoye el celular en la muestra.</p>
+      <p class="ac-ayuda" id="ac-muestras-actual"></p>
+      <form id="ac-muestras-form" novalidate>
+        <label>WhatsApp para la muestra<input id="ac-cuenta-muestra-wpp" inputmode="tel" placeholder="11 2263 6101"></label>
+        <label>Datos de transferencia para la muestra<input id="ac-cuenta-muestra-alias" maxlength="160" placeholder="Alias o CBU y titular"></label>
+        <button type="submit" class="ac-btn">Guardar los datos de las muestras</button>
+      </form>
+    </details>
     <h2>Movimientos</h2>
     <p class="ac-cuenta-aviso">Cada entrega, devolución o pago lo carga una parte y lo confirma la otra. Hasta entonces no suma al saldo.</p>
     <div id="ac-cuenta-movs" class="ac-movs"></div>

@@ -61,7 +61,8 @@ const GRUPOS = [
     ['exclusividadVenta', 'No vender equivalentes de otras marcas', 'bool', 'Mientras dure el acuerdo.'],
     ['noCompetenciaMeses', 'No desarrollar producto equivalente (meses después)', 'number'],
     ['confidencialidadMeses', 'Confidencialidad (meses después)', 'number'],
-    ['penalidad', 'Penalidad por copiar o competir ($, opcional)', 'number'],
+    ['penalidad', 'Multa por copiar o competir ($)', 'number', 'Viene en $10.000.000. Poné 0 si no querés pedirla.'],
+    ['avalPersonal', 'Firma también a título personal', 'bool', 'Quien firma responde con lo suyo (solidario) por lo que el comercio deba, el kit y la cláusula 11.'],
     ['jurisdiccion', 'Jurisdicción', 'text'],
   ] },
 ];
@@ -132,6 +133,7 @@ export function initAcuerdosAdmin({ api }) {
             <label class="ac-ad-campo"><span>Nombre del comercio</span><input id="ac-ad-comercio" maxlength="120" autocomplete="off"></label>
             <label class="ac-ad-campo"><span>Mail o WhatsApp del comercio</span><input id="ac-ad-email" maxlength="160" autocomplete="off" placeholder="mail@comercio.com  o  11 2263 6101"><small>Ahí le llega el código para firmar.</small></label>
             <label class="ac-ad-campo"><span>Teléfono (opcional)</span><input id="ac-ad-tel" maxlength="40" inputmode="tel" autocomplete="off"><small>Si el contacto es un mail, se usa para abrir su chat de WhatsApp.</small></label>
+            <label class="ac-ad-campo"><span>Domicilio del local (opcional)</span><input id="ac-ad-dom" maxlength="200" autocomplete="off"><small>Le aparece ya cargado al firmar; lo puede corregir.</small></label>
           </div>
           <div id="ac-ad-grupos"></div>
           <button type="button" class="ac-ad-btn ac-ad-btn--primario" id="ac-ad-generar">Generar link</button>
@@ -239,6 +241,7 @@ export function initAcuerdosAdmin({ api }) {
 
     return `
       ${d.cuenta ? cuentaHtml(d) : ''}
+      ${muestrasHtml(d)}
       <div class="ac-sec"><h4>Estado</h4><dl class="ac-dl">
         ${fila('Creado', fmt(a.creado_en, true))}
         ${a.estado === 'enviado' ? fila('El link vence', fmt(a.expira)) : ''}
@@ -264,7 +267,10 @@ export function initAcuerdosAdmin({ api }) {
         ${fila('Nombre', esc(f.nombre), true)}
         ${fila('DNI / CUIT', esc(f.documento))}
         ${fila('Domicilio', esc(f.domicilio))}
+        ${fila('Negocio', f.razon_social ? `${esc(f.razon_social)} · ${f.caracter === 'representante' ? 'firma en representación' : 'es el titular'}` : '')}
+        ${fila('CUIT del negocio', esc(f.cuit_negocio))}
         ${fila('Local', esc(f.local_nombre))}
+        ${fila('Otros locales', esc(f.otros_locales))}
         ${fila('Verificó con', esc(f.email_verificado))}
         ${fila('Nombre al pedir el código', esc(f.nombre_verificacion))}
         ${fila('Copia enviada a', esc(f.mail_copia))}
@@ -350,6 +356,31 @@ export function initAcuerdosAdmin({ api }) {
     </div>`;
   }
 
+  // ---- Llaveros de muestra: datos del comercio para las de WhatsApp y transferencia ----
+  function muestrasHtml(d) {
+    const a = d.acuerdo;
+    if (!(a.params.muestras > 0) || !['firmado', 'pagado'].includes(a.estado)) return '';
+    const m = d.muestras || {};
+    return `<div class="ac-sec"><h4>Llaveros de muestra</h4>
+      <p class="ac-mov-aviso">La de Instagram la programás vos. Las de WhatsApp y transferencia pueden llevar los datos del comercio; mientras no los cargue, muestran el contacto de NextTap.</p>
+      <dl class="ac-dl">
+        ${fila('WhatsApp de la muestra', m.wpp ? esc(m.wpp) : 'Todavía no lo cargó')}
+        ${fila('Datos de transferencia', m.alias ? esc(m.alias) : 'Todavía no los cargó')}
+        ${m.actualizadoEn ? fila('Última carga', `${fmt(m.actualizadoEn, true)} · ${m.por === 'admin' ? 'la cargaste vos' : 'la cargó el comercio'}`) : ''}
+      </dl>
+      <div class="ac-ad-acciones">
+        <a class="ac-ad-btn" ${ATTR_EXTERNO} data-wa-tel="${esc(d.whatsapp || '')}" data-wa-msg="${esc(d.mensajeMuestras)}" href="${esc(urlWhatsapp(d.whatsapp, d.mensajeMuestras))}">Pedirle los datos por WhatsApp</a>
+      </div>
+      <details class="ac-contrato"><summary>Cargar los datos (si te los pasó por chat)</summary>
+        <div class="ac-reg-form">
+          <label class="ac-ad-campo"><span>WhatsApp para la muestra</span><input data-m="wpp" inputmode="tel" placeholder="11 2263 6101"></label>
+          <label class="ac-ad-campo"><span>Datos de transferencia (alias o CBU y titular)</span><input data-m="alias" maxlength="160"></label>
+          <button type="button" class="ac-ad-btn ac-ad-btn--primario" data-muestras-guardar="${a.id}">Guardar</button>
+        </div>
+      </details>
+    </div>`;
+  }
+
   // Lee un formulario de movimiento y lo manda al server.
   async function enviarMovimiento(btn) {
     const tipo = btn.dataset.regEnviar;
@@ -372,7 +403,7 @@ export function initAcuerdosAdmin({ api }) {
     try {
       const r = await api('/acuerdos', {
         method: 'POST',
-        body: JSON.stringify({ comercio: $('ac-ad-comercio').value, contacto: $('ac-ad-email').value, telefono: $('ac-ad-tel').value, diasValidez, params }),
+        body: JSON.stringify({ comercio: $('ac-ad-comercio').value, contacto: $('ac-ad-email').value, telefono: $('ac-ad-tel').value, domicilio: $('ac-ad-dom').value, diasValidez, params }),
       });
       $('ac-ad-link').value = r.link;
       $('ac-ad-mensaje').value = r.mensaje;
@@ -416,7 +447,11 @@ export function initAcuerdosAdmin({ api }) {
       else if (b.id === 'ac-ad-copiar-link') await copiar($('ac-ad-link').value, b);
       else if (b.id === 'ac-ad-copiar-msg') await copiar($('ac-ad-mensaje').value, b);
       else if (b.dataset.copiar) await copiar(b.dataset.copiar, b);
-      else if (b.dataset.regAbrir) {
+      else if (b.dataset.muestrasGuardar) {
+        const caja = b.closest('.ac-reg-form');
+        await api(`/acuerdos/${b.dataset.muestrasGuardar}/muestras`, { method: 'POST', body: JSON.stringify({ wpp: caja.querySelector('[data-m="wpp"]').value, alias: caja.querySelector('[data-m="alias"]').value }) });
+        await listar();
+      } else if (b.dataset.regAbrir) {
         const caja = b.closest('.ac-sec').querySelector(`[data-reg-form="${b.dataset.regAbrir}"]`);
         const estabaAbierta = !caja.hidden;
         b.closest('.ac-sec').querySelectorAll('[data-reg-form]').forEach((f) => (f.hidden = true));

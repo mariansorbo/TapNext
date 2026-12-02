@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto';
 // v3: con penalidad, la cláusula 11 deja asentado el reconocimiento del daño.
 // v4: día de cobro explícito (fecha de entrega + plazo), visita al local, mora automática y disposiciones generales.
 // v5: llaveros entregados al firmar y pendientes de entrega (dentro de N días de la primera entrega; un solo día de cobro).
-export const ACUERDO_TEXTO_VERSION = 5;
+// v6: quién firma (razón social, carácter, CUIT), muestras con datos del comercio, exclusividad en todos sus locales y aval personal.
+export const ACUERDO_TEXTO_VERSION = 6;
 
 // Valores por defecto — todo lo que el admin puede cambiar por comercio.
 // Los valores de reposición no tienen default a propósito (no hay dato): el
@@ -33,7 +34,7 @@ export const PARAMS_DEFAULT = {
   pendAlias: 0,
   diasEntregaPendiente: 10,
   muestras: 3,
-  muestrasDetalle: '',
+  muestrasDetalle: '1 de Instagram, 1 de WhatsApp y 1 de Datos de transferencia',
   anticipo: 50000,
   anticipoReembolsable: true,
   tasaMoraMensual: 2,
@@ -44,7 +45,8 @@ export const PARAMS_DEFAULT = {
   jurisdiccion: 'CABA',
   confidencialidadMeses: 24,
   noCompetenciaMeses: 12,
-  penalidad: null, // monto fijo opcional; sin dato no se menciona
+  penalidad: 10000000, // multa por copiar o competir; poné 0 para no pedirla
+  avalPersonal: true, // quien firma se obliga también a título personal (solidario)
   exclusividadVenta: true,
 };
 
@@ -66,6 +68,7 @@ export function normalizarParams(entrada = {}) {
     p[k] = n;
   }
   p.anticipoReembolsable = p.anticipoReembolsable === true || p.anticipoReembolsable === 'true' || p.anticipoReembolsable === 1;
+  p.avalPersonal = !(p.avalPersonal === false || p.avalPersonal === 'false' || p.avalPersonal === 0);
   p.exclusividadVenta = !(p.exclusividadVenta === false || p.exclusividadVenta === 'false' || p.exclusividadVenta === 0);
   if (p.penalidad === 0) p.penalidad = null;
   p.muestrasDetalle = String(p.muestrasDetalle || '').trim().slice(0, 300);
@@ -131,9 +134,14 @@ export function armarContrato(params, comercio = {}) {
   const fechaCobro = p.fechaEntrega ? sumarDias(p.fechaEntrega, p.plazoDias) : null;
   const lugarCobro = comercio.domicilio ? ` (${comercio.domicilio})` : '';
   const medio = comercio.canal === 'whatsapp' ? 'El número de WhatsApp verificado' : 'El mail verificado';
+  // Quien firma y a nombre de quién: nombre, documento, carácter (titular o representante), negocio y domicilio.
+  const negocio = comercio.razonSocial
+    ? `${comercio.caracter === 'representante' ? 'en representación de' : 'titular de'} «${comercio.razonSocial}»${comercio.cuitNegocio ? ` (CUIT ${comercio.cuitNegocio})` : ''}`
+    : '';
   const quien = comercio.nombre
-    ? `${comercio.nombre}${comercio.documento ? `, DNI/CUIT ${comercio.documento}` : ''}${comercio.domicilio ? `, con domicilio en ${comercio.domicilio}` : ''}`
-    : '[nombre, DNI/CUIT y domicilio del Comercio]';
+    ? `${comercio.nombre}${comercio.documento ? `, DNI/CUIT ${comercio.documento}` : ''}${negocio ? `, ${negocio}` : ''}${comercio.domicilio ? `, con domicilio en ${comercio.domicilio}` : ''}`
+    : '[nombre, DNI/CUIT, negocio y domicilio del Comercio]';
+  const datosMuestras = p.muestras > 0 && /whatsapp|transferencia/i.test(p.muestrasDetalle || '');
 
   const resumen = [
     `Recibís ${entregadas} llaveros en consignación (${detalleLote}), un stand exhibidor y ${muestras}.${
@@ -145,13 +153,13 @@ export function armarContrato(params, comercio = {}) {
       ? `Entrega prevista: ${fechaLarga(p.fechaEntrega)}. El día de cobro es el ${fechaLarga(fechaCobro)} (a los ${p.plazoDias} días): NextTap pasa por tu local a cobrar lo vendido y a retirar lo que no vendiste.`
       : `Tenés ${p.plazoDias} días desde la entrega para rendir. El día exacto de cobro (entrega + ${p.plazoDias} días) queda escrito en la constancia de recepción, y NextTap pasa por tu local a cobrar lo vendido y a retirar lo que no vendiste.`,
     `Los llaveros que no devuelvas, devuelvas activados o devuelvas dañados se pagan como vendidos (${pesos(p.precioRendicion)} c/u).`,
-    `NextTap es un desarrollo propio: no podés copiarlo ni desarrollar o participar en un producto equivalente durante el acuerdo y ${p.noCompetenciaMeses} meses después (cláusula 11).`,
+    `NextTap es un desarrollo propio: no podés copiarlo ni desarrollar o participar en un producto equivalente${p.exclusividadVenta ? ', ni vender equivalentes de otras marcas,' : ''} en ninguno de tus locales ni de los negocios vinculados, durante el acuerdo y ${p.noCompetenciaMeses} meses después (cláusula 11).${p.avalPersonal ? ' Firmás también a título personal por lo que el comercio deba (cláusula 13).' : ''}`,
   ];
 
   const clausulas = [
     {
       titulo: '1. Partes y notificaciones',
-      texto: `NextTap, representada por su titular, y ${quien} (en adelante, "el Comercio"). ${medio} por el Comercio al firmar es su domicilio electrónico: todas las notificaciones se consideran válidas enviadas allí.`,
+      texto: `NextTap, representada por su titular, y ${quien} (en adelante, "el Comercio", que incluye el negocio y a quien lo firma). ${medio} por el Comercio al firmar es su domicilio electrónico: todas las notificaciones se consideran válidas enviadas allí.`,
     },
     {
       titulo: '2. Objeto',
@@ -171,7 +179,7 @@ export function armarContrato(params, comercio = {}) {
         pend > 0
           ? `El lote es de ${total} llaveros: ${entregadas} se entregan al firmar (${detalleLote}) y ${pend} quedan pendientes de entrega (${detallePend}). NextTap entrega los pendientes dentro de los ${p.diasEntregaPendiente} días corridos desde la primera entrega, en el local del Comercio y con constancia de recepción; hasta entonces siguen siendo de NextTap y el Comercio no responde por ellos. Si NextTap no los entrega en ese plazo, el Comercio puede desistir de los no entregados, sin penalidad y sin afectar lo ya entregado.`
           : `El lote es de ${total} llaveros (${detalleLote}).`
-      } Siguen siendo propiedad de NextTap hasta que el Comercio los vende a un cliente final. El Comercio fija libremente el precio de venta; NextTap solo sugiere entre ${pesos(p.precioSugeridoDesde)} y ${pesos(p.precioSugeridoHasta)}. Por cada llavero vendido el Comercio debe a NextTap ${pesos(p.precioRendicion)}. El Comercio no puede prestar, regalar, empeñar ni vender los llaveros a otros comercios o revendedores. Al recibirlos, el Comercio reconoce que están completos, nuevos, sin activar y en perfecto estado, y responde por su robo, pérdida o rotura desde la entrega. El Comercio cuenta el stock junto con NextTap al recibirlo (constancia de recepción), lleva registro de lo que vende y permite a NextTap contar el stock en el local, en horario comercial y con aviso previo.`,
+      } Siguen siendo propiedad de NextTap hasta que el Comercio los vende a un cliente final. El Comercio fija libremente el precio de venta; NextTap solo sugiere entre ${pesos(p.precioSugeridoDesde)} y ${pesos(p.precioSugeridoHasta)}. Por cada llavero vendido el Comercio debe a NextTap ${pesos(p.precioRendicion)}. El Comercio no puede prestar, regalar, empeñar ni vender los llaveros a otros comercios o revendedores. Al recibirlos, el Comercio reconoce que están completos, nuevos, sin activar y en perfecto estado, y responde por su robo, pérdida o rotura desde la entrega. El Comercio cuenta el stock junto con NextTap al recibirlo (constancia de recepción), lleva registro de lo que vende y permite a NextTap contar el stock en el local, en horario comercial y con aviso previo. Los llaveros se exhiben y se venden solo en el local informado; para llevarlos a otro local hace falta autorización escrita de NextTap.`,
     },
     {
       titulo: '5. Llaveros que se consideran vendidos',
@@ -197,7 +205,11 @@ export function armarContrato(params, comercio = {}) {
     },
     {
       titulo: '8. Kit exhibidor (comodato gratuito)',
-      texto: `El kit incluye un stand exhibidor (valor de reposición ${pesos(p.valorReposicionStand)}) y ${muestras}${p.muestras > 0 ? ` (valor de reposición ${pesos(p.valorReposicionMuestra)} cada una)` : ''}. Es propiedad de NextTap y se presta sin costo. El Comercio lo usa solo para exhibir en su local y lo devuelve completo y en las mismas condiciones, salvo el desgaste normal por uso. Si no lo devuelve, o lo devuelve roto o incompleto, paga el valor de reposición de lo faltante o dañado, que NextTap puede descontar del anticipo. Las muestras son de exhibición: no se venden ni se activan. Al terminar el acuerdo, el Comercio entrega el kit en su local el día de cobro o en el plazo que NextTap indique, y el retiro es por cuenta de NextTap. Mientras el Comercio siga con un nuevo lote, conserva el kit.`,
+      texto: `El kit incluye un stand exhibidor (valor de reposición ${pesos(p.valorReposicionStand)}) y ${muestras}${p.muestras > 0 ? ` (valor de reposición ${pesos(p.valorReposicionMuestra)} cada una)` : ''}. Es propiedad de NextTap y se presta sin costo. El Comercio lo usa solo para exhibir en su local y lo devuelve completo y en las mismas condiciones, salvo el desgaste normal por uso. Si no lo devuelve, o lo devuelve roto o incompleto, paga el valor de reposición de lo faltante o dañado, que NextTap puede descontar del anticipo. Las muestras son de exhibición: no se venden ni se activan.${
+        datosMuestras
+          ? ' Las muestras de WhatsApp y de Datos de transferencia pueden llevar los datos del Comercio: puede informarlos al firmar, después desde su cuenta, o pasárselos a NextTap por WhatsApp. Hasta que los informe, esas muestras muestran el contacto de NextTap. Lo que informe queda visible para cualquiera que apoye un celular en la muestra; el Comercio declara que esos datos son suyos y autoriza a mostrarlos.'
+          : ''
+      } Al terminar el acuerdo, el Comercio entrega el kit en su local el día de cobro o en el plazo que NextTap indique, y el retiro es por cuenta de NextTap. Mientras el Comercio siga con un nuevo lote, conserva el kit.`,
     },
     {
       titulo: '9. Marca y postventa',
@@ -211,8 +223,10 @@ export function armarContrato(params, comercio = {}) {
       titulo: '11. Confidencialidad, no copia y exclusividad',
       texto: `a) El Comercio reconoce que el producto NextTap (llaveros NFC cuyo destino se configura desde la plataforma, su diseño, el stand exhibidor, la marca y el software) es un desarrollo propio de NextTap. Por eso se obliga a no desarrollar, fabricar ni hacer fabricar, ni participar en el desarrollo, la fabricación o la comercialización de un producto igual o equivalente (llaveros, tarjetas u objetos con tecnología NFC que abran un destino configurable), por sí o por interpósita persona, ya sea solo, en sociedad o como colaborador de un tercero, durante la vigencia del acuerdo y ${p.noCompetenciaMeses} meses después de su terminación.${
         p.exclusividadVenta
-          ? ' Durante la vigencia, el Comercio tampoco exhibirá ni venderá productos equivalentes de otras marcas junto con los de NextTap.'
+          ? ' Durante la vigencia, el Comercio tampoco exhibirá ni venderá productos equivalentes de otras marcas, en ninguno de esos locales, junto con los de NextTap ni por separado.'
           : ''
+      } Estas obligaciones alcanzan a todos los locales, sucursales, puntos de venta y negocios del Comercio, de quien firma y de las personas o sociedades que los controlen, integren o compartan marca o titularidad con ellos, existentes o futuros, hayan sido o no informados al firmar.${
+        comercio.otrosLocales ? ` El Comercio informa además estos locales: ${comercio.otrosLocales}.` : ''
       } b) El Comercio mantendrá en reserva la información que reciba de NextTap (proveedores, costos, precios de rendición, diseños, funcionamiento de la plataforma y toda información no pública) durante la vigencia y ${p.confidencialidadMeses} meses después. c) El Comercio no copiará ni hará copiar el diseño del stand, de los llaveros o de sus pantallas, ni los desarmará ni analizará para replicarlos. d) El Comercio declara que entiende el alcance de esta cláusula y que la acepta como condición para recibir el kit y los llaveros.${
         p.penalidad
           ? ` e) Si incumple esta cláusula, el Comercio abona a NextTap una penalidad de ${pesos(p.penalidad)}, sin perjuicio de reclamar mayores daños y de pedir que cese la conducta. El Comercio reconoce que el perjuicio que le causaría a NextTap la copia o la competencia con su producto (pérdida de mercado, de inversión en desarrollo y de diferenciación) excede ampliamente el valor del lote y del kit entregados, y que esa penalidad es una estimación razonable de ese perjuicio y no una sanción desproporcionada.`
@@ -225,7 +239,11 @@ export function armarContrato(params, comercio = {}) {
     },
     {
       titulo: '13. Disposiciones generales',
-      texto: `a) Quien firma declara que sus datos son verdaderos y que tiene facultades para obligar al Comercio (si es una sociedad, firma en su representación). b) El Comercio no puede ceder ni transferir este acuerdo, ni los llaveros ni el kit. c) Este acuerdo contiene todo lo pactado y reemplaza cualquier conversación o promesa anterior; solo puede modificarse por escrito, aceptado por el mismo medio verificado. d) Si alguna cláusula fuera inválida, las demás siguen vigentes. e) El Comercio puede pedir a NextTap una copia del acuerdo firmado cuando quiera.`,
+      texto: `a) Quien firma declara que sus datos son verdaderos y que tiene facultades para obligar al Comercio (si es una sociedad, firma en su representación). b) El Comercio no puede ceder ni transferir este acuerdo, ni los llaveros ni el kit. c) Este acuerdo contiene todo lo pactado y reemplaza cualquier conversación o promesa anterior; solo puede modificarse por escrito, aceptado por el mismo medio verificado. d) Si alguna cláusula fuera inválida, las demás siguen vigentes. e) El Comercio puede pedir a NextTap una copia del acuerdo firmado cuando quiera.${
+        p.avalPersonal
+          ? ' f) Quien firma se obliga además personalmente, como obligado solidario (sin beneficio de excusión ni de división), por el pago de todo lo que el Comercio deba, la devolución del kit y de los llaveros, y el cumplimiento de la cláusula 11, aunque firme en representación de una sociedad o de un tercero.'
+          : ''
+      }`,
     },
     {
       titulo: '14. Jurisdicción',
