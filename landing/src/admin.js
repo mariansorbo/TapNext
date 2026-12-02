@@ -191,7 +191,15 @@ wireToggle('toggle-pap-primer', 'pap-primer-panel');
 const papAdmin = initPapAdmin({ api });
 const TAB_KEY = 'tap_admin_tab';
 const acuerdosAdmin = initAcuerdosAdmin({ api });
-const contactosAdmin = initContactosAdmin({ api, apiBlob });
+const contactosAdmin = initContactosAdmin({
+  api,
+  apiBlob,
+  // Un contacto marcado como minorista salta a Acuerdos con el formulario ya cargado.
+  alPrepararAcuerdo: (datos) => {
+    abrirSolapa('acuerdos-tab');
+    acuerdosAdmin.precargar(datos);
+  },
+});
 function abrirSolapa(id) {
   document.querySelectorAll('[data-admin-tab]').forEach((b) => {
     const activa = b.dataset.adminTab === id;

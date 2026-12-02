@@ -59,14 +59,14 @@ function cargarTesseract() {
   return tesseractPromesa;
 }
 
-export function initContactosAdmin({ api, apiBlob }) {
+export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
   const raiz = document.getElementById('contactos-tab');
   let contactos = [];
   let filtro = 'activos';
   let abierto = null;
   let cargado = false;
   const mensajesEditados = new Map(); // id → texto que el admin tocó a mano
-  const form = { fotos: [null, null], proposito: 'llaveros', via: null, ocr: ['', ''], leyendo: 0 };
+  const form = { fotos: [null, null], proposito: 'llaveros', minorista: false, via: null, ocr: ['', ''], leyendo: 0 };
 
   const toast = (txt, error = false) => {
     const el = raiz.querySelector('#ct-estado');
@@ -85,6 +85,7 @@ export function initContactosAdmin({ api, apiBlob }) {
         <label class="ct-campo"><span>¿Qué pasó? ¿Cómo me comunico?</span>
           <textarea id="ct-detalle" rows="3" placeholder="Ej: hablé con la dueña, le interesó, escribirle a la tarde por WhatsApp" maxlength="2000"></textarea></label>
         <div class="ct-grupo"><span class="ct-rotulo">Para qué lo contacto</span><div class="ct-chips" id="ct-propositos">${chips(PROPOSITOS, form.proposito, 'prop')}</div></div>
+        <button type="button" class="ct-chip ct-minorista${form.minorista ? ' is-on' : ''}" id="ct-minorista">🏪 Potencial minorista (vendedor de mi producto)</button>
         <label class="ct-campo" id="ct-prop-det" hidden><span>Detalle</span><input id="ct-prop-det-in" maxlength="300" placeholder="Qué hay que hacer / mandar"></label>
         <div class="ct-grupo"><span class="ct-rotulo">Por dónde</span><div class="ct-chips" id="ct-vias">${chips({ wpp: VIAS.wpp, ig: VIAS.ig, mail: VIAS.mail, llamar: VIAS.llamar, visita: VIAS.visita }, form.via, 'via')}</div></div>
         <details class="ct-datos" id="ct-datos"><summary>Datos de la tarjeta <small id="ct-ocr-estado"></small></summary>
@@ -154,6 +155,7 @@ export function initContactosAdmin({ api, apiBlob }) {
           instagram: limpiarInstagram(datos.instagram),
           detalle,
           proposito: form.proposito,
+          minorista: form.minorista,
           propositoDetalle: raiz.querySelector('#ct-prop-det-in').value,
           via: form.via,
           ocr: form.ocr.join('\n---\n').trim(),
@@ -163,7 +165,7 @@ export function initContactosAdmin({ api, apiBlob }) {
         if (blob) await api(`/contactos/${id}/foto/${i + 1}`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
       }
       // Limpiar para la próxima tarjeta (el propósito queda: suelen venir en tanda).
-      Object.assign(form, { fotos: [null, null], via: null, ocr: ['', ''] });
+      Object.assign(form, { fotos: [null, null], via: null, ocr: ['', ''], minorista: false });
       pintarBase();
       pintarFiltros();
       await listar();
@@ -181,6 +183,7 @@ export function initContactosAdmin({ api, apiBlob }) {
     ['contactado', 'Contactados', (c) => c.estado === 'contactado'],
     ['respondio', 'Respondieron', (c) => c.estado === 'respondio'],
     ['cerrado', 'Cerrados', (c) => c.estado === 'cerrado' || c.estado === 'descartado'],
+    ['minoristas', 'Minoristas', (c) => c.minorista],
     ['todos', 'Todos', () => true],
   ];
 
@@ -214,6 +217,8 @@ export function initContactosAdmin({ api, apiBlob }) {
         <div class="ct-det-fotos">${c.tiene_foto ? '<img data-foto-id="1" alt="Frente">' : ''}${c.tiene_foto2 ? '<img data-foto-id="2" alt="Dorso">' : ''}</div>
         ${c.detalle ? `<p class="ct-nota">${esc(c.detalle)}</p>` : ''}
         <div class="ct-grid">${CAMPOS_TARJETA.map(([k, l, t]) => `<label class="ct-campo"><span>${l}</span><input data-edit="${k}" type="${t}" value="${esc(c[k])}"></label>`).join('')}</div>
+        <div class="ct-grupo"><span class="ct-rotulo">Tipo de contacto</span><div class="ct-chips"><button type="button" class="ct-chip${c.minorista ? ' is-on' : ''}" data-act="minorista">🏪 Potencial minorista</button></div></div>
+        ${c.minorista ? '<button type="button" class="ct-guardar" data-act="acuerdo">📄 Preparar acuerdo de consignación</button><p class="ct-ayuda">Abre Acuerdos con el comercio y el contacto ya cargados; el link lo generás y mandás vos.</p>' : ''}
         <div class="ct-grupo"><span class="ct-rotulo">Para qué</span><div class="ct-chips">${chips(PROPOSITOS, c.proposito, 'cprop')}</div></div>
         ${c.proposito === 'custom' || c.proposito === 'otro' ? `<label class="ct-campo"><span>Detalle</span><input data-edit="propositoDetalle" value="${esc(c.proposito_detalle)}"></label>` : ''}
         <div class="ct-grupo"><span class="ct-rotulo">Por dónde</span><div class="ct-chips">${chips(VIAS, c.via, 'cvia')}</div></div>
@@ -244,7 +249,7 @@ export function initContactosAdmin({ api, apiBlob }) {
       <article class="ct-card" data-id="${c.id}">
         <button type="button" class="ct-card-cab" data-act="abrir" aria-expanded="${abierto === c.id}">
           <span class="ct-card-tit">${esc(c.empresa || c.nombre || 'Sin nombre')}${c.empresa && c.nombre ? ` <small>${esc(c.nombre)}</small>` : ''}</span>
-          <span class="ct-card-meta"><span class="ct-badge">${esc(PROPOSITOS[c.proposito] || c.proposito)}</span>${c.via ? `<span class="ct-badge">${esc(VIAS[c.via])}</span>` : ''}<span class="ct-badge ct-est-${c.estado}">${esc(ESTADOS[c.estado])}</span>${c.tiene_foto ? '📷' : ''} <small>${fmtFecha(c.creado_en)}</small></span>
+          <span class="ct-card-meta"><span class="ct-badge">${esc(PROPOSITOS[c.proposito] || c.proposito)}</span>${c.minorista ? '<span class="ct-badge ct-est-nuevo">🏪 Minorista</span>' : ''}${c.via ? `<span class="ct-badge">${esc(VIAS[c.via])}</span>` : ''}<span class="ct-badge ct-est-${c.estado}">${esc(ESTADOS[c.estado])}</span>${c.tiene_foto ? '📷' : ''} <small>${fmtFecha(c.creado_en)}</small></span>
         </button>
         ${abierto === c.id ? detalleHtml(c) : ''}
       </article>`
@@ -328,6 +333,12 @@ export function initContactosAdmin({ api, apiBlob }) {
       pintarFiltros();
       return pintarLista();
     }
+    if (t.id === 'ct-minorista') {
+      form.minorista = !form.minorista;
+      t.classList.toggle('is-on', form.minorista);
+      if (form.minorista) raiz.querySelector('[data-prop="stands"]').click(); // un minorista es para stands
+      return;
+    }
     if (t.id === 'ct-guardar') return guardar();
     if (t.id === 'ct-exportar') {
       return apiBlob('/contactos/exportar')
@@ -356,6 +367,15 @@ export function initContactosAdmin({ api, apiBlob }) {
     }
     if (t.dataset.cestado) return patch(c, { estado: t.dataset.cestado });
     if (t.dataset.act === 'contactar') return contactar(c);
+    if (t.dataset.act === 'minorista') return patch(c, { minorista: !c.minorista, ...(!c.minorista ? { proposito: 'stands' } : {}) });
+    if (t.dataset.act === 'acuerdo') {
+      const esMail = (v) => /@/.test(v || '');
+      return alPrepararAcuerdo?.({
+        comercio: c.empresa || c.nombre || '',
+        email: esMail(c.mail) ? c.mail : c.telefono || '',
+        tel: c.telefono || '',
+      });
+    }
     if (t.dataset.act === 'borrar-envio') {
       return api(`/contactos/envios/${t.dataset.envio}`, { method: 'DELETE' }).then(listar).catch((err) => alert(err.message));
     }

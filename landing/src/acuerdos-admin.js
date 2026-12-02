@@ -487,6 +487,14 @@ export function initAcuerdosAdmin({ api }) {
   });
 
   return {
+    /** Deja cargados los datos del comercio en "+ Nuevo acuerdo" (viene de un contacto minorista). */
+    precargar({ comercio = '', email = '', tel = '' } = {}) {
+      $('ac-ad-comercio').value = comercio;
+      $('ac-ad-email').value = email;
+      $('ac-ad-tel').value = tel;
+      $('ac-ad-nuevo').open = true;
+      $('ac-ad-nuevo').scrollIntoView({ block: 'start' });
+    },
     async abrir() {
       if (cargado) return listar();
       try {

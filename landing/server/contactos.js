@@ -40,6 +40,8 @@ await db.executeMultiple(`
     ocr TEXT,                              -- texto leído de la foto
     foto BYTEA, foto2 BYTEA
   );
+  -- Potencial minorista: desde acá se prepara el acuerdo de la solapa Acuerdos.
+  ALTER TABLE contactos_tarjetas ADD COLUMN IF NOT EXISTS minorista BOOLEAN NOT NULL DEFAULT FALSE;
   CREATE TABLE IF NOT EXISTS contactos_envios (
     id SERIAL PRIMARY KEY,
     contacto_id INTEGER NOT NULL REFERENCES contactos_tarjetas(id) ON DELETE CASCADE,
@@ -104,7 +106,7 @@ export function crearContactosAdminRouter() {
     wrap(async (_req, res) => {
       const filas = await q(
         `SELECT id, creado_en, nombre, empresa, rubro, telefono, mail, instagram, web, detalle,
-                proposito, proposito_detalle, via, estado, ocr,
+                proposito, proposito_detalle, via, estado, ocr, minorista,
                 (foto IS NOT NULL) AS tiene_foto, (foto2 IS NOT NULL) AS tiene_foto2
            FROM contactos_tarjetas ORDER BY creado_en DESC, id DESC`
       );
@@ -126,14 +128,14 @@ export function crearContactosAdminRouter() {
                         FROM contactos_envios e WHERE e.contacto_id = c.id) AS historial
            FROM contactos_tarjetas c ORDER BY c.creado_en`
       );
-      const cab = ['Fecha', 'Nombre', 'Empresa', 'Rubro', 'Teléfono', 'Mail', 'Instagram', 'Web', 'Propósito', 'Detalle del propósito', 'Vía', 'Estado', 'Qué pasó', 'Contactos hechos'];
+      const cab = ['Fecha', 'Nombre', 'Empresa', 'Rubro', 'Teléfono', 'Mail', 'Instagram', 'Web', 'Propósito', 'Minorista', 'Detalle del propósito', 'Vía', 'Estado', 'Qué pasó', 'Contactos hechos'];
       const lineas = [cab.map(csv).join(';')];
       for (const f of filas) {
         lineas.push(
           [
             new Date(f.creado_en).toLocaleDateString('es-AR'),
             f.nombre, f.empresa, f.rubro, f.telefono, f.mail, f.instagram, f.web,
-            f.proposito, f.proposito_detalle, f.via, f.estado, f.detalle, f.historial,
+            f.proposito, f.minorista ? 'Sí' : 'No', f.proposito_detalle, f.via, f.estado, f.detalle, f.historial,
           ].map(csv).join(';')
         );
       }
@@ -153,9 +155,9 @@ export function crearContactosAdminRouter() {
       const via = elegir(b.via, VIAS);
       const cols = CAMPOS.map(([, c]) => c);
       const filas = await q(
-        `INSERT INTO contactos_tarjetas (${cols.join(', ')}, proposito, via)
-         VALUES (${[...cols, 'p', 'v'].map(() => '?').join(', ')}) RETURNING id`,
-        [...valores, proposito, via]
+        `INSERT INTO contactos_tarjetas (${cols.join(', ')}, proposito, via, minorista)
+         VALUES (${[...cols, 'p', 'v', 'm'].map(() => '?').join(', ')}) RETURNING id`,
+        [...valores, proposito, via, b.minorista === true]
       );
       res.status(201).json({ id: filas[0].id });
     })
@@ -177,6 +179,10 @@ export function crearContactosAdminRouter() {
       if ('proposito' in b) {
         sets.push('proposito = ?');
         args.push(elegir(b.proposito, PROPOSITOS, 'llaveros'));
+      }
+      if ('minorista' in b) {
+        sets.push('minorista = ?');
+        args.push(b.minorista === true);
       }
       if ('via' in b) {
         sets.push('via = ?');
