@@ -17,8 +17,7 @@ import { createHash } from 'node:crypto';
 export const ACUERDO_TEXTO_VERSION = 6;
 
 // Valores por defecto — todo lo que el admin puede cambiar por comercio.
-// Los valores de reposición no tienen default a propósito (no hay dato): el
-// admin tiene que cargarlos antes de generar el link.
+// Reposición: lo que se cobra si el comercio no devuelve el stand o una muestra (editable por acuerdo).
 export const PARAMS_DEFAULT = {
   precioRendicion: 8000,
   precioSugeridoDesde: 20000,
@@ -40,8 +39,8 @@ export const PARAMS_DEFAULT = {
   tasaMoraMensual: 2,
   diasReclamoFabrica: 7,
   preavisoDias: 15,
-  valorReposicionStand: null,
-  valorReposicionMuestra: null,
+  valorReposicionStand: 10000,
+  valorReposicionMuestra: 8000,
   jurisdiccion: 'CABA',
   confidencialidadMeses: 24,
   noCompetenciaMeses: 12,

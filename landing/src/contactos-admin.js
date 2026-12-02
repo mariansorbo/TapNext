@@ -24,6 +24,7 @@ const CAMPOS_TARJETA = [
   ['mail', 'Mail', 'email'],
   ['instagram', 'Instagram', 'text'],
   ['web', 'Web', 'text'],
+  ['direccion', 'Dirección', 'text'],
 ];
 const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
@@ -364,6 +365,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
         comercio: c.empresa || c.nombre || '',
         email: esMail(c.mail) ? c.mail : c.telefono || '',
         tel: c.telefono || '',
+        domicilio: c.direccion || '',
       });
     }
     if (t.dataset.act === 'borrar-envio') {

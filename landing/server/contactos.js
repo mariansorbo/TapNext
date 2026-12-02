@@ -43,6 +43,7 @@ await db.executeMultiple(`
   -- Potencial minorista: desde acá se prepara el acuerdo de la solapa Acuerdos.
   -- (la columna se mantiene sincronizada con proposito = 'minorista'; ver más abajo)
   ALTER TABLE contactos_tarjetas ADD COLUMN IF NOT EXISTS minorista BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE contactos_tarjetas ADD COLUMN IF NOT EXISTS direccion TEXT; -- calle y número leídos de la tarjeta; llenan el domicilio del acuerdo
   UPDATE contactos_tarjetas SET proposito = 'minorista' WHERE minorista AND proposito <> 'minorista';
   CREATE TABLE IF NOT EXISTS contactos_envios (
     id SERIAL PRIMARY KEY,
@@ -78,6 +79,7 @@ const CAMPOS = [
   ['mail', 'mail', 160],
   ['instagram', 'instagram', 80],
   ['web', 'web', 200],
+  ['direccion', 'direccion', 200],
   ['detalle', 'detalle', 2000],
   ['propositoDetalle', 'proposito_detalle', 1000],
   ['ocr', 'ocr', 4000],
@@ -107,7 +109,7 @@ export function crearContactosAdminRouter() {
     '/contactos',
     wrap(async (_req, res) => {
       const filas = await q(
-        `SELECT id, creado_en, nombre, empresa, rubro, telefono, mail, instagram, web, detalle,
+        `SELECT id, creado_en, nombre, empresa, rubro, telefono, mail, instagram, web, direccion, detalle,
                 proposito, proposito_detalle, via, estado, ocr, minorista,
                 (foto IS NOT NULL) AS tiene_foto, (foto2 IS NOT NULL) AS tiene_foto2
            FROM contactos_tarjetas ORDER BY creado_en DESC, id DESC`
@@ -130,13 +132,13 @@ export function crearContactosAdminRouter() {
                         FROM contactos_envios e WHERE e.contacto_id = c.id) AS historial
            FROM contactos_tarjetas c ORDER BY c.creado_en`
       );
-      const cab = ['Fecha', 'Nombre', 'Empresa', 'Rubro', 'Teléfono', 'Mail', 'Instagram', 'Web', 'Propósito', 'Minorista', 'Detalle del propósito', 'Vía', 'Estado', 'Qué pasó', 'Contactos hechos'];
+      const cab = ['Fecha', 'Nombre', 'Empresa', 'Rubro', 'Teléfono', 'Mail', 'Instagram', 'Web', 'Dirección', 'Propósito', 'Minorista', 'Detalle del propósito', 'Vía', 'Estado', 'Qué pasó', 'Contactos hechos'];
       const lineas = [cab.map(csv).join(';')];
       for (const f of filas) {
         lineas.push(
           [
             new Date(f.creado_en).toLocaleDateString('es-AR'),
-            f.nombre, f.empresa, f.rubro, f.telefono, f.mail, f.instagram, f.web,
+            f.nombre, f.empresa, f.rubro, f.telefono, f.mail, f.instagram, f.web, f.direccion,
             f.proposito, f.minorista ? 'Sí' : 'No', f.proposito_detalle, f.via, f.estado, f.detalle, f.historial,
           ].map(csv).join(';')
         );

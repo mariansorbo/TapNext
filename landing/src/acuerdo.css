@@ -67,3 +67,37 @@ label .ac-ayuda { font-weight: 400; }
 .ac-muestras[hidden] { display: none; }
 .ac-muestras label { margin-bottom: 0; }
 #ac-muestras-cuenta form { display: grid; gap: 4px; margin-top: 10px; }
+
+/* Encabezado del link del acuerdo: presentación + kit (las piezas del exhibidor vienen de /minoristas) */
+:root { --amber: #F2B84B; }
+body.pagina-acuerdo { background: radial-gradient(120% 55% at 50% -8%, rgba(123,92,255,.30), transparent 62%), var(--ink); background-attachment: fixed; }
+@media (min-width: 720px) { .ac-wrap { max-width: 640px; } }
+.ac-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 18px; }
+.ac-top .ac-logo { font-size: 24px; }
+.ac-top-link { color: var(--paper-dim); font-size: 14px; text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 9px 14px; white-space: nowrap; }
+.ac-top-link:hover, .ac-top-link:focus-visible { color: var(--paper); border-color: var(--violet); }
+.ac-hero { padding: 4px 2px 22px; }
+.ac-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #9C86FF; margin: 0 0 12px; }
+.ac-hero-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 700; letter-spacing: -.03em; line-height: 1.02; font-size: clamp(2.4rem, 12vw, 3.6rem); margin: 0 0 16px; }
+.ac-hero-h1 em { font-style: normal; color: #9C86FF; }
+.ac-hero-saludo { font-size: 1.05rem; font-weight: 600; margin: 0 0 6px; overflow-wrap: anywhere; }
+.ac-hero-sub { color: var(--paper-dim); margin: 0 0 18px; max-width: 46ch; }
+.ac-hero-cta { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 10px 20px; border-radius: 12px; border: 1px solid var(--violet); color: var(--paper); text-decoration: none; font-weight: 600; }
+.ac-hero-cta:hover, .ac-hero-cta:focus-visible { background: rgba(123,92,255,.18); }
+.ac-kit { margin-bottom: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.ac-kit > summary { cursor: pointer; padding: 16px 18px; font-weight: 600; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
+.ac-kit > summary::-webkit-details-marker { display: none; }
+.ac-kit > summary::after { content: '+'; color: var(--violet); font-size: 1.4rem; }
+.ac-kit[open] > summary::after { content: '–'; }
+.ac-arte { margin: 0; background: var(--ink); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.mn-svg { display: block; width: 100%; height: auto; }
+.mn-sg { font-family: 'Space Grotesk', sans-serif; font-weight: 700; }
+.mn-pl { font-family: 'Inter', sans-serif; }
+.ac-kit-grid { display: grid; gap: 10px; padding: 14px; }
+@media (min-width: 720px) { .ac-kit-grid { grid-template-columns: repeat(3, 1fr); } }
+.ac-kit-item { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.ac-kit-item h2 { margin: 0; font-size: 17px; }
+.ac-kit-item p { color: var(--paper-dim); font-size: 14px; margin: 0; }
+.mn-pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 4px 10px; border-radius: 6px; color: var(--ink); }
+.mn-pill-bloq { background: var(--violet); }
+.mn-pill-desb { background: var(--amber); }

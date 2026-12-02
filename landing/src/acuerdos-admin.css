@@ -116,3 +116,18 @@
 .ac-reg-form { display: grid; gap: 12px; margin: 12px 0; padding: 14px; border: 1px solid var(--violet, #7B5CFF); border-radius: 12px; background: var(--ac-card); }
 .ac-reg-form[hidden] { display: none; }
 .ac-sec .ac-ad-acciones { margin-top: 10px; }
+
+/* Elegir un contacto guardado */
+.ac-ad-picker { display: grid; gap: 10px; }
+.ac-ad-picker > .ac-ad-btn { gap: 8px; }
+.ac-ad-picker-panel { border: 1px solid var(--violet, #7B5CFF); border-radius: 12px; background: var(--ac-card); padding: 12px; display: grid; gap: 10px; }
+.ac-ad-picker-panel[hidden] { display: none; }
+.ac-ad-buscar { display: flex; align-items: center; gap: 10px; background: var(--ac-card-2); border: 1px solid var(--ac-line); border-radius: 12px; padding: 0 12px; color: var(--paper-dim, #C9CDC4); }
+.ac-ad-buscar:focus-within { outline: 2px solid var(--violet, #7B5CFF); outline-offset: 1px; }
+.ac-ad-buscar input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--paper, #EDEFE9); font-size: 16px; padding: 12px 0; min-height: 46px; }
+.ac-ad-picker-lista { display: grid; gap: 8px; max-height: 340px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.ac-ad-contacto { display: grid; gap: 3px; text-align: left; width: 100%; background: var(--ac-card-2); border: 1px solid var(--ac-line); border-radius: 10px; color: var(--paper, #EDEFE9); padding: 12px; cursor: pointer; min-height: 52px; }
+.ac-ad-contacto:hover, .ac-ad-contacto:focus-visible { border-color: var(--violet, #7B5CFF); }
+.ac-ad-contacto b { overflow-wrap: anywhere; }
+.ac-ad-contacto small { color: var(--paper-dim, #C9CDC4); font-size: 0.82rem; overflow-wrap: anywhere; }
+.ac-ad-etq { font-style: normal; font-size: 0.7rem; font-weight: 600; margin-left: 8px; padding: 2px 8px; border-radius: 999px; color: #F2B84B; border: 1px solid rgba(242,184,75,.45); }

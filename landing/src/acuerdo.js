@@ -40,6 +40,19 @@ function mostrarError(msg) {
   mostrar('ac-error');
 }
 
+// Encabezado del link: saludo con el nombre del comercio y el kit con los números de este acuerdo.
+function pintarEncabezado(d) {
+  $('ac-hero-saludo').textContent = `Hola ${d.comercio}: acá está tu acuerdo.`;
+  const k = d.kit || {};
+  if (k.muestras > 0) {
+    $('ac-kit-muestras-t').textContent = `${k.muestras} llaveros de muestra`;
+    $('ac-kit-muestras-p').textContent = `${k.muestrasDetalle ? `${k.muestrasDetalle}. ` : ''}Fijos al exhibidor para que tu cliente los pruebe. Nadie se los lleva.`;
+  }
+  if (k.loteTotal > 0) $('ac-kit-stock-p').textContent = `${k.loteTotal} llaveros listos para activar, para entregar a quien los compre.`;
+  // Con el acuerdo ya firmado el kit se pliega para que la cuenta quede a la vista.
+  $('ac-kit').open = d.estado === 'enviado';
+}
+
 async function cargar() {
   if (!token) return mostrarError('Falta el link completo del acuerdo. Pedile a NextTap que te lo vuelva a mandar.');
   let d;
@@ -48,6 +61,7 @@ async function cargar() {
   } catch (err) {
     return mostrarError(err.message);
   }
+  pintarEncabezado(d);
   if (d.estado === 'vencido') return mostrarError('Este link venció. Pedile a NextTap uno nuevo.');
   if (d.estado !== 'enviado') return mostrarGate(d); // ya firmado: entra a su cuenta
   $('ac-comercio').textContent = d.comercio;

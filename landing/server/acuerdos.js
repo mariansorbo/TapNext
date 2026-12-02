@@ -399,6 +399,7 @@ export function crearAcuerdosPublicoRouter(deps) {
       unidades: unidadesEntregadas(req.params_),
       pendientes: unidadesPendientes(req.params_),
       diasEntregaPendiente: req.params_.diasEntregaPendiente,
+      kit: { muestras: req.params_.muestras, muestrasDetalle: req.params_.muestrasDetalle || '', loteTotal: unidadesTotales(req.params_) },
       precioRendicionTexto: pesos(req.params_.precioRendicion),
       anticipoTexto: pesos(req.params_.anticipo),
       // Lo que cargó el admin: el comercio lo confirma o corrige al firmar.

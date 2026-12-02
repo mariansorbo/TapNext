@@ -4,6 +4,7 @@
 // El envío del link lo hace el admin a mano: acá nunca se manda nada solo.
 
 import './acuerdos-admin.css';
+import { telefonoWhatsapp } from './contactos-parse.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -129,6 +130,19 @@ export function initAcuerdosAdmin({ api }) {
         <summary>+ Nuevo acuerdo</summary>
         <div class="ac-ad-form">
           <p class="ac-ad-aviso">Los valores ya vienen cargados y los podés cambiar para este comercio. Los campos con * hay que completarlos. Al generar el link quedan congelados.</p>
+          <div class="ac-ad-picker">
+            <button type="button" class="ac-ad-btn" id="ac-ad-contactos-abrir">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              Elegir de mis contactos
+            </button>
+            <div class="ac-ad-picker-panel" id="ac-ad-picker" hidden>
+              <label class="ac-ad-buscar">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                <input id="ac-ad-buscar" type="search" placeholder="Buscar por nombre, local, teléfono…" autocomplete="off">
+              </label>
+              <div class="ac-ad-picker-lista" id="ac-ad-picker-lista"></div>
+            </div>
+          </div>
           <div class="ac-ad-esenciales">
             <label class="ac-ad-campo"><span>Nombre del comercio</span><input id="ac-ad-comercio" maxlength="120" autocomplete="off"></label>
             <label class="ac-ad-campo"><span>Mail o WhatsApp del comercio</span><input id="ac-ad-email" maxlength="160" autocomplete="off" placeholder="mail@comercio.com  o  11 2263 6101"><small>Ahí le llega el código para firmar.</small></label>
@@ -283,6 +297,82 @@ export function initAcuerdosAdmin({ api }) {
   }
 
 
+  // ---- Elegir un contacto ya guardado (solapa Contactos): trae nombre, WhatsApp, teléfono y dirección ----
+  let contactos = [];
+  const sinAcentos = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+  function llenarFormulario({ comercio = '', contacto = '', tel = '', domicilio = '' } = {}) {
+    $('ac-ad-comercio').value = comercio;
+    $('ac-ad-email').value = contacto;
+    $('ac-ad-tel').value = tel;
+    $('ac-ad-dom').value = domicilio;
+  }
+
+  function pintarContactos() {
+    const caja = $('ac-ad-picker-lista');
+    const consulta = sinAcentos($('ac-ad-buscar').value).trim();
+    const digitos = consulta.replace(/\D/g, '');
+    const coincide = (c) => {
+      if (!consulta) return true;
+      const texto = sinAcentos([c.empresa, c.nombre, c.rubro, c.telefono, c.mail, c.instagram, c.direccion].join(' '));
+      if (texto.includes(consulta)) return true;
+      return digitos.length >= 3 && String(c.telefono || '').replace(/\D/g, '').includes(digitos);
+    };
+    // Los potenciales minoristas primero.
+    const items = contactos.filter(coincide).sort((a, b) => Number(b.minorista) - Number(a.minorista));
+    if (!contactos.length) {
+      caja.innerHTML = '<p class="ac-ad-vacio">Todavía no tenés contactos guardados. Cargalos en la solapa Contactos.</p>';
+      return;
+    }
+    if (!items.length) {
+      caja.innerHTML = '<p class="ac-ad-vacio">No encontré a nadie con eso.</p>';
+      return;
+    }
+    caja.innerHTML = items.slice(0, 40).map((c) => {
+      const titulo = c.empresa || c.nombre || c.telefono || c.mail || 'Sin nombre';
+      const detalle = [c.empresa && c.nombre, c.telefono, !c.telefono && c.mail, c.direccion].filter(Boolean).join(' · ');
+      return `<button type="button" class="ac-ad-contacto" data-contacto="${c.id}">
+        <span><b>${esc(titulo)}</b>${c.minorista ? '<i class="ac-ad-etq">Minorista</i>' : ''}</span>
+        <small>${esc(detalle || '—')}</small>
+      </button>`;
+    }).join('') + (items.length > 40 ? `<p class="ac-ad-vacio">Hay ${items.length - 40} más: seguí escribiendo para filtrar.</p>` : '');
+  }
+
+  async function abrirContactos() {
+    const panel = $('ac-ad-picker');
+    if (!panel.hidden) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    $('ac-ad-picker-lista').innerHTML = '<p class="ac-ad-vacio">Cargando contactos…</p>';
+    try {
+      contactos = (await api('/contactos')).contactos || [];
+    } catch (err) {
+      $('ac-ad-picker-lista').innerHTML = `<p class="ac-ad-estado is-error">${esc(err.message)}</p>`;
+      return;
+    }
+    pintarContactos();
+    $('ac-ad-buscar').focus();
+  }
+
+  function elegirContacto(id) {
+    const c = contactos.find((x) => x.id === Number(id));
+    if (!c) return;
+    // El código de firma sale por WhatsApp si el contacto tiene un celular válido; si no, por mail.
+    const wpp = telefonoWhatsapp(c.telefono);
+    llenarFormulario({
+      comercio: c.empresa || c.nombre || '',
+      contacto: wpp ? c.telefono : c.mail || c.telefono || '',
+      tel: c.telefono || '',
+      domicilio: c.direccion || '',
+    });
+    $('ac-ad-picker').hidden = true;
+    $('ac-ad-buscar').value = '';
+    estado(`Cargué los datos de ${c.empresa || c.nombre || 'ese contacto'}. Revisalos antes de generar el link.`);
+    $('ac-ad-comercio').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
   // ---- Cuenta del acuerdo (cuando ya se recibió el anticipo): saldo, movimientos y formularios ----
   const hoy = () => new Date().toLocaleDateString('en-CA');
   const saldoTexto = (s) => (s > 0 ? `Debe ${pesos(s)}` : s < 0 ? `A favor del comercio ${pesos(-s)}` : 'En cero');
@@ -424,6 +514,10 @@ export function initAcuerdosAdmin({ api }) {
     pintarLista();
   }
 
+  raiz.addEventListener('input', (e) => {
+    if (e.target.id === 'ac-ad-buscar') pintarContactos();
+  });
+
   raiz.addEventListener('click', async (e) => {
     // Dentro de la APK (1.2+) WhatsApp Business se abre por código nativo, sin depender de links.
     const wa = e.target.closest('[data-wa-msg]');
@@ -446,6 +540,8 @@ export function initAcuerdosAdmin({ api }) {
       if (b.id === 'ac-ad-generar') await generar();
       else if (b.id === 'ac-ad-copiar-link') await copiar($('ac-ad-link').value, b);
       else if (b.id === 'ac-ad-copiar-msg') await copiar($('ac-ad-mensaje').value, b);
+      else if (b.id === 'ac-ad-contactos-abrir') await abrirContactos();
+      else if (b.dataset.contacto) elegirContacto(b.dataset.contacto);
       else if (b.dataset.copiar) await copiar(b.dataset.copiar, b);
       else if (b.dataset.muestrasGuardar) {
         const caja = b.closest('.ac-reg-form');
@@ -488,10 +584,8 @@ export function initAcuerdosAdmin({ api }) {
 
   return {
     /** Deja cargados los datos del comercio en "+ Nuevo acuerdo" (viene de un contacto minorista). */
-    precargar({ comercio = '', email = '', tel = '' } = {}) {
-      $('ac-ad-comercio').value = comercio;
-      $('ac-ad-email').value = email;
-      $('ac-ad-tel').value = tel;
+    precargar({ comercio = '', email = '', tel = '', domicilio = '' } = {}) {
+      llenarFormulario({ comercio, contacto: email, tel, domicilio });
       $('ac-ad-nuevo').open = true;
       $('ac-ad-nuevo').scrollIntoView({ block: 'start' });
     },

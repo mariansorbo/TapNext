@@ -15,9 +15,41 @@ export function limpiarInstagram(v) {
     .slice(0, 30);
 }
 
+
+// Calle y número: "Av. Mitre 1234", "Belgrano 55 - Lanús". Con palabra de calle (Av., Calle, Ruta…) alcanza un número
+// de 1 a 5 cifras; sin ella, el número tiene que tener 2 a 5 y la línea no puede parecer un teléfono ni un horario.
+const RE_CALLE = /\b(?:av(?:enida|da)?|calle|pasaje|pje|diagonal|diag|bv|bulevar|boulevard|ruta|camino|autopista)\b\.?/i;
+const RE_HORARIO = /\b(?:hs|hrs|horario|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|desde|hasta|abierto|todos los d[ií]as)\b|\b\d{1,2}\s*(?:a|-|y)\s*\d{1,2}\b/i;
+const RE_LOCALIDAD = /\b(?:caba|capital federal|buenos aires|bs\.? ?as|gba|lan[uú]s|avellaneda|lomas|quilmes|banfield|temperley|adrogu[eé]|mor[oó]n|ramos mej[ií]a|san justo|la plata|c[oó]rdoba|rosario|mendoza|belgrano|palermo|caballito|flores|almagro)\b/i;
+
+/** Devuelve { i, texto } de la línea que parece una dirección, o null. */
+function buscarDireccion(lineas, ocupadas) {
+  for (const [i, original] of lineas.entries()) {
+    if (ocupadas.has(i)) continue;
+    // Si la dirección comparte línea con un teléfono ("... Tel: 4222-1111"), se corta ahí.
+    const l = original.replace(/\s*[-|·•,]?\s*\b(?:tel(?:[eé]fono)?|cel(?:ular)?|wh?a?tsapp|wsp|wpp)\b.*$/i, '').trim();
+    if (!l || /^(?:tel|cel|wh?a?tsapp|wsp|wpp|m[oó]vil)/i.test(l)) continue;
+    if (RE_HORARIO.test(l)) continue;
+    const m = l.match(/^((?:av(?:enida|da)?\.?\s+|calle\s+|pasaje\s+|pje\.?\s+|diagonal\s+|bv\.?\s+|ruta\s+|camino\s+)?[A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ.'° ]{1,40}?)\s+(?:n[°ºo.]*\s*)?(\d{1,5})\b/);
+    if (!m) continue;
+    const conCalle = RE_CALLE.test(m[1]);
+    const digitos = l.replace(/\D/g, '').length;
+    if (!conCalle && (m[2].length < 2 || digitos > 7)) continue; // sin palabra de calle, 8+ cifras es un teléfono
+    let texto = l.replace(/[\s,;.\-–|]+$/, '');
+    // La localidad suele venir en la línea de abajo ("CABA", "Lanús, Buenos Aires").
+    const sig = lineas[i + 1];
+    if (sig && !ocupadas.has(i + 1) && sig.length <= 50 && RE_LOCALIDAD.test(sig) && !/@/.test(sig) && sig.replace(/\D/g, '').length <= 5) {
+      texto += `, ${sig.replace(/[\s,;.\-–|]+$/, '')}`;
+      return { i, texto, extra: i + 1 };
+    }
+    return { i, texto };
+  }
+  return null;
+}
+
 /** Lee el texto crudo del OCR y devuelve los campos que se pueden deducir. */
 export function extraerDatos(textoOcr) {
-  const out = { nombre: '', empresa: '', telefono: '', mail: '', instagram: '', web: '' };
+  const out = { nombre: '', empresa: '', telefono: '', mail: '', instagram: '', web: '', direccion: '' };
   const lineas = String(textoOcr || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
@@ -49,6 +81,15 @@ export function extraerDatos(textoOcr) {
       usadas.add(i);
     }
   }
+  // Dirección: se busca antes que el teléfono, porque a veces comparten línea ("Belgrano 55 - Lanús Tel: 4222-1111").
+  // Sus líneas no se toman por nombre ni empresa.
+  const dir = buscarDireccion(lineas, usadas);
+  if (dir) {
+    out.direccion = dir.texto;
+    usadas.add(dir.i);
+    if (dir.extra !== undefined) usadas.add(dir.extra);
+  }
+
   for (const [i, l] of lineas.entries()) {
     if (out.telefono || l.match(RE_MAIL)) continue;
     const sinEtiqueta = l.replace(/^(tel(?:[eé]fono)?|cel(?:ular)?|wh?a?tsapp|wsp|wpp|movil|m[oó]vil)\.?\s*[:\-]?\s*/i, '');

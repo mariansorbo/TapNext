@@ -4,9 +4,14 @@ import { PARAMS_DEFAULT, normalizarParams, armarContrato } from './acuerdos-text
 
 const base = { valorReposicionStand: 30000, valorReposicionMuestra: 8000 };
 
-test('normalizarParams: aplica defaults y exige valores de reposición', () => {
-  assert.match(normalizarParams({}).error, /stand/);
-  assert.match(normalizarParams({ valorReposicionStand: 1000 }).error, /muestra/);
+test('normalizarParams: aplica defaults (reposición $10.000 el stand y $8.000 cada muestra)', () => {
+  const d = normalizarParams({}).params;
+  assert.equal(d.valorReposicionStand, 10000);
+  assert.equal(d.valorReposicionMuestra, 8000);
+  // se puede cambiar, pero no dejar en cero
+  assert.equal(normalizarParams({ valorReposicionStand: 25000 }).params.valorReposicionStand, 25000);
+  assert.match(normalizarParams({ valorReposicionStand: 0 }).error, /stand/);
+  assert.match(normalizarParams({ valorReposicionMuestra: 0 }).error, /muestra/);
   const { params } = normalizarParams(base);
   assert.equal(params.precioRendicion, 8000);
   assert.equal(params.anticipo, 50000);

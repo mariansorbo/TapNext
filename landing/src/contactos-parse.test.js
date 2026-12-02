@@ -17,6 +17,28 @@ www.laesquina.com.ar
   assert.equal(d.empresa, 'Panadería La Esquina');
 });
 
+test('lee la dirección de la tarjeta (con la localidad de abajo) y no la confunde con un teléfono', () => {
+  const d = extraerDatos(`Taller Cronos
+Ana Gómez
+Av. Hipólito Yrigoyen 1234
+Lomas de Zamora
+Tel: 11 4244-5566
+ana@cronos.com.ar`);
+  assert.equal(d.direccion, 'Av. Hipólito Yrigoyen 1234, Lomas de Zamora');
+  assert.match(d.telefono, /4244-5566/);
+  assert.equal(d.empresa, "Taller Cronos");
+  assert.equal(d.nombre, 'Ana Gómez');
+});
+
+test('dirección: sin palabra de calle, con teléfono en la misma línea, y lo que NO es dirección', () => {
+  assert.equal(extraerDatos('Kiosco Sur\nBelgrano 55 - Lanús Tel: 4222-1111').direccion, 'Belgrano 55 - Lanús');
+  assert.equal(extraerDatos('Kiosco Sur\nMitre 456, Avellaneda').direccion, 'Mitre 456, Avellaneda');
+  assert.equal(extraerDatos('Kiosco Sur\nTel: 11 5555-1234').direccion, ''); // un teléfono no es una dirección
+  assert.equal(extraerDatos('Kiosco Sur\nWhatsApp 11 5899 6216').direccion, '');
+  assert.equal(extraerDatos('Kiosco Sur\nLunes a viernes 9 a 18 hs').direccion, ''); // un horario tampoco
+  assert.equal(extraerDatos('Juan Pérez\nPanadería La Esquina').direccion, '');
+});
+
 test('teléfonos argentinos para WhatsApp', () => {
   assert.equal(telefonoWhatsapp('11 5555-1234'), '5491155551234');
   assert.equal(telefonoWhatsapp('011 15 5555-1234'), '5491155551234');
