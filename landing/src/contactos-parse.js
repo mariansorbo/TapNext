@@ -47,8 +47,54 @@ function buscarDireccion(lineas, ocupadas) {
   return null;
 }
 
-/** Lee el texto crudo del OCR y devuelve los campos que se pueden deducir. */
-export function extraerDatos(textoOcr) {
+// Palabras de cargo (la línea de arriba o de abajo de un nombre suele ser el cargo).
+const RE_CARGO = /\b(?:gerente|director\w*|due[ñn]\w*|propietari\w*|ventas|comercial|encargad\w*|socio|ceo|fundador\w*|titular|responsable|administraci[oó]n|arquitect\w*|contador\w*|abogad\w*|dise[ñn]ad\w*|manager|owner|presidente|coordinador\w*|jefe|atenci[oó]n|representante|vendedor\w*|asesor\w*|consultor\w*)\b/i;
+const RE_NEGOCIO = /\b(?:la|el|los|las|del|de|y|srl|s\.?a\.?|estudio|local|kiosco|panader\w*|librer\w*|taller|centro|casa|grupo|bar|resto\w*|cafe\w*|caf[eé]|ferreter\w*|regaler\w*|imprenta|gr[aá]fica|barber\w*|peluquer\w*|sal[oó]n|tienda|shop|store|muebler\w*|concesionaria|inmobiliaria|distribuidora|servicios|soluciones|marketing|dise[ñn]o|studio|cocina\w*|pizzer\w*|helader\w*)\b|&/i;
+const RE_TITULO = /^(?:lic|dr|dra|ing|arq|cdor|cr|sr|sra|mg|abog)\.?\s+/i;
+
+/**
+ * Todos los teléfonos de las líneas, ordenados: primero el que parece de WhatsApp
+ * (celular: 11 al inicio, 15, +54 9 o rotulado WhatsApp/cel), después los fijos.
+ */
+export function buscarTelefonos(lineas) {
+  const vistos = new Map();
+  for (const [i, l] of lineas.entries()) {
+    if (RE_MAIL.test(l) || /\b(?:cuit|cuil|c\.?p\.?|ing\.? brutos)\b/i.test(l)) continue;
+    const esFax = /\bfax\b/i.test(l);
+    for (const m of l.matchAll(/\+?\d[\d\s().-]{5,}\d/g)) {
+      // Dos números pegados sin separador claro ("4444-5555  11 5555-1234"): se parten por doble espacio o barra.
+      const trozos = m[0].replace(/\D/g, '').length > 13 ? m[0].split(/\s{2,}|\s[-–/·•]\s|\//) : [m[0]];
+      for (const t of trozos) {
+        const crudo = t.trim();
+        const dig = crudo.replace(/\D/g, '');
+        if (dig.length < 8 || dig.length > 13) continue;
+        const antes = l.slice(Math.max(0, m.index - 14), m.index);
+        const base = dig.replace(/^54/, '').replace(/^9/, '');
+        let p = 0;
+        if (/wh?a?t?s?a?p?p?|wsp|wpp|cel(?:ular)?|m[oó]vil/i.test(antes) || /^\s*(?:wh?a?tsapp|wsp|wpp|cel)/i.test(l)) p += 6;
+        if (/^\+?\s*54\s*9/.test(crudo) || /^549/.test(dig)) p += 4;
+        if (/^0?11/.test(base) || /^11/.test(dig)) p += 3;
+        if (/^0?\d{2,4}15\d{6,8}$/.test(base) || /^15\d{8}$/.test(base)) p += 4;
+        if (/\b(?:tel(?:[eé]fono)?|fijo|l[ií]nea|oficina|central)\b/i.test(antes)) p -= 1;
+        if (esFax) p -= 6;
+        if (dig.length === 8) p -= 1; // sin código de área: casi seguro un fijo
+        const clave = dig.slice(-8);
+        const previo = vistos.get(clave);
+        if (!previo || previo.p < p) vistos.set(clave, { texto: crudo.replace(/\s+/g, ' '), p, i, orden: previo ? previo.orden : vistos.size });
+      }
+    }
+  }
+  return [...vistos.values()].sort((a, b) => b.p - a.p || a.orden - b.orden);
+}
+
+/**
+ * Lee el texto crudo del OCR y devuelve los campos que se pueden deducir.
+ * `opciones.lineas` = [{ text, confidence }] del OCR: las líneas leídas con poca
+ * confianza (basura de logos o fondos) no se toman por nombre ni empresa.
+ */
+export function extraerDatos(textoOcr, opciones = {}) {
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const confianza = new Map((opciones.lineas || []).map((l) => [norm(l.text), l.confidence]));
   const out = { nombre: '', empresa: '', telefono: '', mail: '', instagram: '', web: '', direccion: '' };
   const lineas = String(textoOcr || '')
     .split(/\r?\n/)
@@ -90,34 +136,53 @@ export function extraerDatos(textoOcr) {
     if (dir.extra !== undefined) usadas.add(dir.extra);
   }
 
-  for (const [i, l] of lineas.entries()) {
-    if (out.telefono || l.match(RE_MAIL)) continue;
-    const sinEtiqueta = l.replace(/^(tel(?:[eé]fono)?|cel(?:ular)?|wh?a?tsapp|wsp|wpp|movil|m[oó]vil)\.?\s*[:\-]?\s*/i, '');
-    const t = sinEtiqueta.match(/(\+?\d[\d\s().-]{6,}\d)/);
-    if (t) {
-      const dig = t[1].replace(/\D/g, '');
-      if (dig.length >= 8 && dig.length <= 14) {
-        out.telefono = t[1].replace(/\s+/g, ' ').trim();
-        usadas.add(i);
-      }
-    }
-  }
+  // Teléfonos: el de WhatsApp (celular) va primero; si hay otro, queda anotado al lado.
+  const telefonos = buscarTelefonos(lineas);
+  out.telefono = telefonos.slice(0, 3).map((t) => t.texto).join(' / ');
+  for (const t of telefonos) if (!dir || t.i !== dir.i) usadas.add(t.i);
 
   // Nombre y empresa: de las líneas que quedan (sin dígitos ni símbolos de contacto),
   // la primera que parece un nombre de persona (2-4 palabras) y la primera otra línea.
-  const libres = lineas.filter((l, i) => !usadas.has(i) && !/\d/.test(l) && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{3}/.test(l) && l.length <= 60);
-  const parecePersona = (l) => /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ.]+){1,3}$/.test(l);
-  // Palabras típicas de un nombre de negocio: así "Panadería La Esquina" no se toma por una persona.
-  const pareceNegocio = (l) => /\b(la|el|los|las|del|de|y|srl|sa|estudio|local|kiosco|panader\w*|librer\w*|taller|centro|casa|grupo|bar|resto\w*|cafe\w*|caf[eé]|ferreter\w*|regaler\w*)\b|&/i.test(l);
-  const persona = libres.find((l) => parecePersona(l) && !pareceNegocio(l)) || libres.find(parecePersona);
-  if (persona) out.nombre = persona;
-  const empresa = libres.find((l) => l !== persona);
-  if (empresa) out.empresa = empresa;
+  const libres = lineas
+    .map((l, i) => ({ l, i }))
+    .filter(({ l, i }) => !usadas.has(i) && !/\d/.test(l) && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{3}/.test(l) && l.length <= 60 && (confianza.get(l) ?? 100) >= 60);
+  // Persona: 2 a 4 palabras en Título o MAYÚSCULAS (sin "Lic./Dr."), que no parezca negocio ni cargo.
+  const palabraNombre = /^(?:[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü'.-]*|[A-ZÁÉÍÓÚÑÜ.'-]+)$/;
+  const sinTitulo = (l) => l.replace(RE_TITULO, '');
+  const parecePersona = (l) => {
+    const palabras = sinTitulo(l).split(' ');
+    return palabras.length >= 2 && palabras.length <= 4 && palabras.every((w) => w.length >= 2 && palabraNombre.test(w)) && !RE_CARGO.test(l);
+  };
+  const puntaje = ({ l, i }) => {
+    let p = 1;
+    if (RE_NEGOCIO.test(sinTitulo(l))) p -= 3; // "Panadería La Esquina" no es una persona
+    if ([lineas[i - 1], lineas[i + 1]].some((v) => v && RE_CARGO.test(v))) p += 3; // el nombre va pegado al cargo
+    if (RE_TITULO.test(l)) p += 2;
+    const n = sinTitulo(l).split(' ').length;
+    if (n === 2 || n === 3) p += 1;
+    return p;
+  };
+  const personas = libres.filter(({ l }) => parecePersona(l)).sort((a, b) => puntaje(b) - puntaje(a) || a.i - b.i);
+  const persona = personas[0] && puntaje(personas[0]) > 0 ? personas[0] : null;
+  if (persona) out.nombre = sinTitulo(persona.l);
+  // Empresa: preferentemente la línea con aspecto de negocio; si no, la primera que no sea persona ni cargo.
+  const resto = libres.filter((x) => x !== persona && !RE_CARGO.test(x.l));
+  const empresa = resto.find(({ l }) => RE_NEGOCIO.test(l) && !parecePersona(l)) || resto.find(({ l }) => !parecePersona(l)) || resto[0];
+  if (empresa) out.empresa = empresa.l;
   return out;
 }
 
 /** Teléfono argentino → dígitos para wa.me (549 + área + número). Devuelve '' si no se puede. */
 export function telefonoWhatsapp(tel) {
+  // El campo puede traer varios ("11 5555-1234 / 4444-5555"): se usa el primero que arme un WhatsApp válido.
+  const partes = String(tel || '').split(/\s*[\/;|]\s*/).filter(Boolean);
+  if (partes.length > 1) {
+    for (const p of partes) {
+      const r = telefonoWhatsapp(p);
+      if (r) return r;
+    }
+    return '';
+  }
   let d = String(tel || '').replace(/\D/g, '');
   if (!d) return '';
   d = d.replace(/^00/, '');
@@ -135,6 +200,7 @@ export function telefonoWhatsapp(tel) {
       }
     }
   }
+  if (d.length === 10 && d.startsWith('15')) d = `11${d.slice(2)}`; // "15 5555 1234" sin área: Buenos Aires
   if (d.length !== 10) return '';
   return `549${d}`;
 }

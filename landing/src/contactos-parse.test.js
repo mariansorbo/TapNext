@@ -64,3 +64,20 @@ test('repara la @ mal leída por el OCR', () => {
   assert.equal(d.mail, 'juan@laesquina.com.ar');
   assert.equal(d.web, 'www.laesquina.com.ar');
 });
+
+test('prefiere el teléfono de WhatsApp aunque haya dos', () => {
+  const d = extraerDatos('Peluquería Lola\nTel: 4222-1111\nWhatsApp 11 5555-1234\nLola Gómez\nPropietaria');
+  assert.match(d.telefono, /^11 5555-1234 \/ 4222-1111$/);
+  assert.equal(telefonoWhatsapp(d.telefono), '5491155551234');
+  assert.equal(d.nombre, 'Lola Gómez');
+  assert.equal(d.empresa, 'Peluquería Lola');
+});
+
+test('nombre en mayúsculas pegado al cargo, y descarta líneas de baja confianza', () => {
+  const d = extraerDatos('GRÁFICA DEL SUR\nxK Tqw Zzv\nMARTÍN RODRÍGUEZ\nGerente comercial\n15 4444 8888', {
+    lineas: [{ text: 'xK Tqw Zzv', confidence: 20 }],
+  });
+  assert.equal(d.nombre, 'MARTÍN RODRÍGUEZ');
+  assert.equal(d.empresa, 'GRÁFICA DEL SUR');
+  assert.equal(telefonoWhatsapp(d.telefono), '5491144448888');
+});

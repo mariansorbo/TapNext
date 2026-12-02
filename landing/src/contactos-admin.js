@@ -44,6 +44,46 @@ async function achicar(archivo, maximo = 1500) {
   return new Promise((ok, mal) => canvas.toBlob((b) => (b ? ok(b) : mal(new Error('No se pudo procesar la foto.'))), 'image/jpeg', 0.8));
 }
 
+// Prepara la foto para el OCR: la agranda (lado largo ~2200 px), la pasa a gris y le estira el
+// contraste. Los celulares sacan tarjetas con sombras y poca luz; esto mejora la lectura.
+async function prepararParaOcr(blob) {
+  const bmp = await createImageBitmap(blob);
+  const escala = 2200 / Math.max(bmp.width, bmp.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * escala);
+  canvas.height = Math.round(bmp.height * escala);
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const img = g.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    const y = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
+    d[i] = d[i + 1] = d[i + 2] = y;
+    hist[y]++;
+  }
+  // Recorta el 1 % más oscuro y el 1 % más claro y estira el resto a 0–255.
+  const total = canvas.width * canvas.height;
+  let acc = 0;
+  let lo = 0;
+  let hi = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= total * 0.01) { lo = v; break; }
+  }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) {
+    acc += hist[v];
+    if (acc >= total * 0.01) { hi = v; break; }
+  }
+  const rango = Math.max(1, hi - lo);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = d[i + 1] = d[i + 2] = Math.max(0, Math.min(255, Math.round(((d[i] - lo) * 255) / rango)));
+  }
+  g.putImageData(img, 0, 0);
+  return canvas;
+}
+
 let tesseractPromesa = null;
 function cargarTesseract() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
@@ -67,7 +107,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
   let abierto = null;
   let cargado = false;
   const mensajesEditados = new Map(); // id → texto que el admin tocó a mano
-  const form = { fotos: [null, null], proposito: 'llaveros', via: null, ocr: ['', ''], leyendo: 0 };
+  const form = { fotos: [null, null], proposito: 'llaveros', via: null, ocr: ['', ''], lineasOcr: [[], []], leyendo: 0 };
 
   const toast = (txt, error = false) => {
     const el = raiz.querySelector('#ct-estado');
@@ -122,9 +162,18 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
     est.textContent = '· leyendo…';
     try {
       const T = await cargarTesseract();
-      const { data } = await T.recognize(blob, 'spa');
-      form.ocr[indice] = data.text || '';
-      const d = extraerDatos(form.ocr.join('\n'));
+      const imagen = await prepararParaOcr(blob);
+      // Modo "texto disperso" (11): las tarjetas tienen bloques sueltos, no párrafos.
+      const worker = await T.createWorker('spa');
+      try {
+        await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+        const { data } = await worker.recognize(imagen);
+        form.ocr[indice] = data.text || '';
+        form.lineasOcr[indice] = (data.lines || []).map((l) => ({ text: l.text, confidence: l.confidence }));
+      } finally {
+        await worker.terminate();
+      }
+      const d = extraerDatos(form.ocr.join('\n'), { lineas: form.lineasOcr.flat() });
       for (const [k, v] of Object.entries(d)) {
         const inp = raiz.querySelector(`[data-nuevo="${k}"]`);
         if (inp && v && !inp.dataset.tocado) inp.value = v; // no pisa lo que ya escribiste
@@ -164,7 +213,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
         if (blob) await api(`/contactos/${id}/foto/${i + 1}`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
       }
       // Limpiar para la próxima tarjeta (el propósito queda: suelen venir en tanda).
-      Object.assign(form, { fotos: [null, null], via: null, ocr: ['', ''] });
+      Object.assign(form, { fotos: [null, null], via: null, ocr: ['', ''], lineasOcr: [[], []] });
       pintarBase();
       pintarFiltros();
       await listar();
