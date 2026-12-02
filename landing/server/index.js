@@ -52,6 +52,7 @@ import { registrarTap, crearVisitasRouter, registrarAceptacionTyc, esVisitanteId
 import { crearSorteoRouter, crearSorteoAdminRouter } from './sorteo.js';
 import { crearPapAdminRouter, crearAfiliadosPublicoRouter } from './pap-admin.js';
 import { crearContactoEmpresasRouter } from './contacto-empresas.js';
+import { crearContactosAdminRouter } from './contactos.js';
 import { inicializarAcuerdos, crearAcuerdosAdminRouter, crearAcuerdosPublicoRouter } from './acuerdos.js';
 import { crearPrivadoRouter } from './privado.js';
 import {
@@ -3383,6 +3384,8 @@ app.use('/api/admin', requireAdmin, crearSorteoAdminRouter());
 // comisiones y pagos). Ver server/pap-admin.js.
 app.use('/api/admin', requireAdmin, crearPapAdminRouter());
 app.use('/api/admin', requireAdmin, crearAcuerdosAdminRouter(ACUERDOS_DEPS));
+// Contactos de tarjetas/volantes (solapa Contactos). Ver server/contactos.js.
+app.use('/api/admin', requireAdmin, crearContactosAdminRouter());
 app.use(
   '/api/admin',
   requireAdmin,

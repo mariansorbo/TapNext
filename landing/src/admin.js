@@ -12,6 +12,7 @@ import { initSorteoAdmin } from './sorteo-admin.js';
 import { initOrganizacionesAdmin } from './organizaciones-admin.js';
 import { initPapAdmin } from './pap-admin.js';
 import { initAcuerdosAdmin } from './acuerdos-admin.js';
+import { initContactosAdmin } from './contactos-admin.js';
 
 applyBrand('Admin');
 
@@ -44,6 +45,14 @@ async function api(path, options = {}) {
     throw new Error(data.error || 'Error de conexión con el servidor.');
   }
   return data;
+}
+
+// Descarga binaria autenticada (fotos de contactos, exportación a CSV).
+async function apiBlob(path) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/api/admin${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error('No se pudo descargar.');
+  return res.blob();
 }
 
 const loginView = document.getElementById('admin-login-view');
@@ -182,6 +191,7 @@ wireToggle('toggle-pap-primer', 'pap-primer-panel');
 const papAdmin = initPapAdmin({ api });
 const TAB_KEY = 'tap_admin_tab';
 const acuerdosAdmin = initAcuerdosAdmin({ api });
+const contactosAdmin = initContactosAdmin({ api, apiBlob });
 function abrirSolapa(id) {
   document.querySelectorAll('[data-admin-tab]').forEach((b) => {
     const activa = b.dataset.adminTab === id;
@@ -196,6 +206,7 @@ function abrirSolapa(id) {
   }
   if (id === 'pap-tab') papAdmin.abrir();
   if (id === 'acuerdos-tab') acuerdosAdmin.abrir();
+  if (id === 'contactos-tab') contactosAdmin.abrir();
 }
 document.querySelectorAll('[data-admin-tab]').forEach((b) => b.addEventListener('click', () => abrirSolapa(b.dataset.adminTab)));
 

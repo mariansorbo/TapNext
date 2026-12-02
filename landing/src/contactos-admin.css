@@ -1,0 +1,59 @@
+/* Solapa Contactos del admin — pensada primero para celular (una columna, botones grandes). */
+#contactos-tab { --ct-line: rgba(237,239,233,0.14); --ct-card: var(--surface, #1B1F23); --ct-card-2: var(--surface-2, #22272C); }
+#contactos-tab button, #contactos-tab summary { font: inherit; }
+.ct-bloque { margin-bottom: 24px; display: grid; gap: 14px; }
+.ct-titulo { font-size: 1.15rem; margin: 0; }
+.ct-fotos { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+.ct-foto {
+  display: flex; align-items: center; justify-content: center; text-align: center; cursor: pointer;
+  min-height: 150px; border: 2px dashed var(--ct-line); border-radius: 14px; background: var(--ct-card) center / cover no-repeat;
+  color: var(--paper, #EDEFE9); font-weight: 600;
+}
+.ct-foto.tiene { border-style: solid; border-color: var(--violet, #7B5CFF); }
+.ct-foto-chica { font-size: 0.9rem; }
+.ct-campo { display: grid; gap: 6px; font-size: 0.85rem; color: var(--paper-dim, #C9CDC4); }
+.ct-campo input, .ct-campo textarea {
+  width: 100%; box-sizing: border-box; background: var(--ct-card-2); border: 1px solid var(--ct-line); border-radius: 10px;
+  color: var(--paper, #EDEFE9); font-size: 16px; padding: 12px; min-height: 46px; font-family: inherit;
+}
+.ct-grupo { display: grid; gap: 8px; }
+.ct-rotulo { font-size: 0.85rem; color: var(--paper-dim, #C9CDC4); }
+.ct-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ct-chip {
+  border: 1px solid var(--ct-line); background: var(--ct-card); color: var(--paper, #EDEFE9);
+  border-radius: 999px; padding: 10px 14px; min-height: 44px; cursor: pointer;
+}
+.ct-chip.is-on { background: var(--violet, #7B5CFF); border-color: var(--violet, #7B5CFF); color: #fff; font-weight: 600; }
+.ct-datos { border: 1px solid var(--ct-line); border-radius: 12px; background: var(--ct-card); }
+.ct-datos > summary { cursor: pointer; padding: 14px; font-weight: 600; min-height: 48px; box-sizing: border-box; }
+.ct-datos > summary small { color: var(--paper-dim, #C9CDC4); font-weight: 400; }
+.ct-datos .ct-grid { padding: 0 14px 14px; }
+.ct-grid { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.ct-guardar {
+  background: var(--violet, #7B5CFF); color: #fff; font-weight: 600; border: 0; cursor: pointer;
+  padding: 14px 18px; border-radius: 12px; min-height: 52px; font-size: 1rem; width: 100%;
+}
+.ct-guardar:disabled { opacity: .5; cursor: not-allowed; }
+.ct-btn { background: var(--ct-card-2); color: var(--paper, #EDEFE9); border: 1px solid var(--ct-line); border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+.ct-estado { margin: 0; min-height: 1.2em; color: var(--paper-dim, #C9CDC4); }
+.ct-estado.is-error, .ct-ayuda.is-error { color: #ff8a80; }
+.ct-ayuda { margin: 0; color: var(--paper-dim, #C9CDC4); font-size: 0.88rem; }
+.ct-lista-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ct-card { border: 1px solid var(--ct-line); border-radius: 12px; background: var(--ct-card); margin-top: 10px; overflow: hidden; }
+.ct-card-cab { width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 14px; cursor: pointer; display: grid; gap: 6px; }
+.ct-card-tit { font-weight: 600; }
+.ct-card-tit small { color: var(--paper-dim, #C9CDC4); font-weight: 400; margin-left: 6px; }
+.ct-card-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.82rem; color: var(--paper-dim, #C9CDC4); }
+.ct-badge { background: var(--ct-card-2); border-radius: 6px; padding: 3px 8px; }
+.ct-est-nuevo { background: rgba(123,92,255,.25); }
+.ct-est-contactado { background: rgba(255,193,7,.2); }
+.ct-est-respondio { background: rgba(76,175,80,.25); }
+.ct-det { display: grid; gap: 14px; padding: 0 14px 14px; }
+.ct-det-fotos { display: flex; gap: 8px; overflow-x: auto; }
+.ct-det-fotos img { max-height: 220px; border-radius: 10px; border: 1px solid var(--ct-line); }
+.ct-nota { margin: 0; padding: 10px 12px; background: var(--ct-card-2); border-radius: 10px; white-space: pre-wrap; }
+.ct-hist { display: grid; gap: 6px; }
+.ct-hist-fila { display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem; }
+.ct-x { background: none; border: 0; color: var(--paper-dim, #C9CDC4); cursor: pointer; padding: 10px; min-width: 44px; min-height: 44px; }
+.ct-borrar { background: none; border: 1px solid rgba(255,138,128,.5); color: #ff8a80; border-radius: 10px; padding: 12px; min-height: 46px; cursor: pointer; }
+@media (min-width: 700px) { .ct-grid { grid-template-columns: 1fr 1fr; } }
