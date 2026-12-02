@@ -22,7 +22,7 @@
 import express from 'express';
 import { db } from './db.js';
 
-export const PROPOSITOS = ['llaveros', 'menues', 'custom', 'stands', 'otro'];
+export const PROPOSITOS = ['llaveros', 'stands', 'minorista', 'menues', 'custom', 'otro'];
 export const VIAS = ['wpp', 'ig', 'mail', 'llamar', 'visita'];
 export const ESTADOS = ['nuevo', 'contactado', 'respondio', 'cerrado', 'descartado'];
 
@@ -41,7 +41,9 @@ await db.executeMultiple(`
     foto BYTEA, foto2 BYTEA
   );
   -- Potencial minorista: desde acá se prepara el acuerdo de la solapa Acuerdos.
+  -- (la columna se mantiene sincronizada con proposito = 'minorista'; ver más abajo)
   ALTER TABLE contactos_tarjetas ADD COLUMN IF NOT EXISTS minorista BOOLEAN NOT NULL DEFAULT FALSE;
+  UPDATE contactos_tarjetas SET proposito = 'minorista' WHERE minorista AND proposito <> 'minorista';
   CREATE TABLE IF NOT EXISTS contactos_envios (
     id SERIAL PRIMARY KEY,
     contacto_id INTEGER NOT NULL REFERENCES contactos_tarjetas(id) ON DELETE CASCADE,
@@ -157,7 +159,7 @@ export function crearContactosAdminRouter() {
       const filas = await q(
         `INSERT INTO contactos_tarjetas (${cols.join(', ')}, proposito, via, minorista)
          VALUES (${[...cols, 'p', 'v', 'm'].map(() => '?').join(', ')}) RETURNING id`,
-        [...valores, proposito, via, b.minorista === true]
+        [...valores, proposito, via, proposito === 'minorista']
       );
       res.status(201).json({ id: filas[0].id });
     })
@@ -177,12 +179,9 @@ export function crearContactosAdminRouter() {
         }
       }
       if ('proposito' in b) {
-        sets.push('proposito = ?');
-        args.push(elegir(b.proposito, PROPOSITOS, 'llaveros'));
-      }
-      if ('minorista' in b) {
-        sets.push('minorista = ?');
-        args.push(b.minorista === true);
+        const proposito = elegir(b.proposito, PROPOSITOS, 'llaveros');
+        sets.push('proposito = ?', 'minorista = ?');
+        args.push(proposito, proposito === 'minorista');
       }
       if ('via' in b) {
         sets.push('via = ?');

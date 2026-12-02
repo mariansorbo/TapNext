@@ -101,6 +101,7 @@ export function telefonoWhatsapp(tel) {
 export const PROPOSITOS = {
   llaveros: 'Vender llaveros',
   stands: 'Vender stands',
+  minorista: 'Potencial minorista',
   menues: 'Cotización de menúes',
   custom: 'Algo custom',
   otro: 'Otro',
@@ -124,6 +125,7 @@ export function armarMensaje(c, proposito, via) {
   const cierre = via === 'mail' ? `\n\nSaludos,\n${firma}` : '';
   switch (proposito) {
     case 'stands':
+    case 'minorista':
       return `${hola} Soy ${firma}. Te escribo por lo que charlamos${lugar(c)}. Armamos un exhibidor de mostrador con llaveros NFC: el cliente acerca el celular y se abre el link o WhatsApp al instante. Te dejo el detalle para tu local: https://next-tap.tech/minoristas${cierre}`;
     case 'menues':
       return `${hola} Soy ${firma}. Te paso la cotización de los diseños de menú${lugar(c)}: [COMPLETAR cotización]. Cualquier duda, avisame.${cierre}`;

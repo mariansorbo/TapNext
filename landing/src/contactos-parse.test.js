@@ -29,6 +29,7 @@ test('mensajes y links', () => {
   const c = { nombre: 'Juan Pérez', empresa: 'La Esquina', telefono: '11 5555-1234', instagram: '@laesquina' };
   assert.match(armarMensaje(c, 'stands', 'ig'), /Hola Juan!.*minoristas/s);
   assert.ok(faltaCompletar(armarMensaje(c, 'menues', 'wpp')));
+  assert.equal(armarMensaje(c, 'minorista', 'wpp'), armarMensaje(c, 'stands', 'wpp'));
   assert.ok(!faltaCompletar(armarMensaje(c, 'llaveros', 'wpp')));
   assert.match(linkContacto(c, 'wpp', 'hola', 'stands'), /^https:\/\/wa\.me\/5491155551234\?text=hola$/);
   assert.equal(linkContacto(c, 'ig', 'x', 'stands'), 'https://ig.me/m/laesquina');
