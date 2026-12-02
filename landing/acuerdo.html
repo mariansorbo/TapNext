@@ -81,7 +81,46 @@
     <h1>Listo, quedó firmado</h1>
     <p>Te mandamos una copia del acuerdo por mail.</p>
     <p>Próximo paso: el anticipo de <b id="ac-anticipo"></b>. Te escribimos para coordinarlo y para la entrega del kit.</p>
+    <p>Para ver tu cuenta más adelante (entregas, devoluciones y pagos), volvé a abrir este mismo link.</p>
   </section>
+  <!-- Entrar a la cuenta (acuerdo ya firmado): se verifica el contacto con un código -->
+  <section id="ac-paso-gate" class="ac-card" hidden>
+    <p class="ac-kicker">Acuerdo de <b id="ac-gate-comercio"></b></p>
+    <h1>Tu cuenta con NextTap</h1>
+    <p id="ac-gate-texto">Para ver tu cuenta, verificamos tu contacto.</p>
+    <div class="ac-verificar">
+      <button type="button" class="ac-btn" id="ac-gate-pedir">Enviarme el código</button>
+      <div id="ac-gate-caja" hidden>
+        <label>Código<input id="ac-gate-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></label>
+        <button type="button" class="ac-btn" id="ac-gate-verificar">Entrar</button>
+        <button type="button" class="ac-link" id="ac-gate-reenviar">Reenviar código</button>
+      </div>
+      <p class="ac-estado" id="ac-gate-estado" role="status"></p>
+    </div>
+  </section>
+
+  <!-- Tu cuenta: entregas, devoluciones y pagos que confirman las dos partes -->
+  <section id="ac-paso-cuenta" class="ac-card" hidden>
+    <p class="ac-kicker" id="ac-cuenta-kicker"></p>
+    <h1>Tu cuenta</h1>
+    <p class="ac-cuenta-aviso" id="ac-cuenta-aviso"></p>
+    <dl class="ac-dl" id="ac-cuenta-resumen"></dl>
+    <h2>Movimientos</h2>
+    <p class="ac-cuenta-aviso">Cada entrega, devolución o pago lo carga una parte y lo confirma la otra. Hasta entonces no suma al saldo.</p>
+    <div id="ac-cuenta-movs" class="ac-movs"></div>
+    <details class="ac-detalle" id="ac-pago-caja">
+      <summary>Avisar un pago</summary>
+      <form id="ac-pago-form" novalidate>
+        <label>Monto ($)<input id="ac-pago-monto" type="number" inputmode="decimal" min="0" step="any"></label>
+        <label>Cómo pagaste<select id="ac-pago-via"><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="mercadopago">Mercado Pago</option></select></label>
+        <label>Fecha<input id="ac-pago-fecha" type="date"></label>
+        <label>Nota (opcional)<input id="ac-pago-nota" maxlength="300"></label>
+        <button type="submit" class="ac-btn">Avisar el pago</button>
+      </form>
+    </details>
+    <p class="ac-estado" id="ac-cuenta-estado" role="status"></p>
+  </section>
+
 </main>
 <script type="module" src="/src/acuerdo.js"></script>
 </body>

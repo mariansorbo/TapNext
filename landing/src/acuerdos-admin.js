@@ -14,12 +14,14 @@ const fmt = (v, conHora = false) => {
   return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric', ...(conHora ? { hour: '2-digit', minute: '2-digit' } : {}) });
 };
 
-const ESTADOS = { enviado: 'Por firmar', firmado: 'Falta anticipo', pagado: 'Firmado y pagado', vencido: 'Link vencido', anulado: 'Anulado' };
+const ESTADOS = { enviado: 'Por firmar', firmado: 'Falta anticipo', pagado: 'En curso', saldado: 'Saldado', vencido: 'Link vencido', anulado: 'Anulado' };
 const FILTROS = [
   ['todos', 'Todos', () => true],
   ['porfirmar', 'Por firmar', (a) => a.estado === 'enviado'],
   ['anticipo', 'Falta anticipo', (a) => a.estado === 'firmado'],
-  ['pagados', 'Pagados', (a) => a.estado === 'pagado'],
+  ['curso', 'En curso', (a) => a.estado === 'pagado'],
+  ['revisar', 'Para revisar', (a) => (a.porConfirmar || 0) > 0 || (a.observados || 0) > 0],
+  ['saldados', 'Saldados', (a) => a.estado === 'saldado'],
 ];
 
 // Campos del formulario, por grupo: [clave, etiqueta, tipo, ayuda?]. Los tipos son number | text | date | bool.
@@ -107,7 +109,7 @@ const campoHtml = ([k, label, tipo, ayuda = '', extra = {}], defaults) => {
   return `<label class="ac-ad-campo"><span>${esc(label)}</span>${control}${ayuda ? `<small>${esc(ayuda)}</small>` : ''}</label>`;
 };
 
-const lista = (ig, wpp, alias) =>
+const listaTipos = (ig, wpp, alias) =>
   [ig && `${ig} de Instagram`, wpp && `${wpp} de WhatsApp`, alias && `${alias} de datos de transferencia`].filter(Boolean).join(' + ') || '—';
 
 const fila = (dt, dd, fuerte = false) => (dd === null || dd === undefined || dd === '' ? '' : `<div><dt>${esc(dt)}</dt><dd${fuerte ? ' class="ac-fuerte"' : ''}>${dd}</dd></div>`);
@@ -189,6 +191,10 @@ export function initAcuerdosAdmin({ api }) {
 
   const tarjeta = (a) => {
     const sub = [`${a.unidades} u${a.pendientes ? ` (+${a.pendientes} pendientes)` : ''}`, `${pesos(a.anticipo)} de anticipo`, a.diaCobro ? `Cobro: ${fmt(a.diaCobro)}` : `Creado ${fmt(a.creadoEn)}`];
+    if (a.saldo !== null && a.saldo !== undefined) sub.push(a.saldo > 0 ? `Debe ${pesos(a.saldo)}` : a.saldo < 0 ? `A favor ${pesos(-a.saldo)}` : 'Saldo en cero');
+    if (a.porConfirmar) sub.push(`${a.porConfirmar} para que confirmes`);
+    if (a.observados) sub.push(`${a.observados} observado${a.observados > 1 ? 's' : ''}`);
+    if (a.esperandoAlComercio) sub.push(`${a.esperandoAlComercio} esperando al comercio`);
     return `<article class="ac-card" data-id="${a.id}">
       <button type="button" class="ac-card-head" aria-expanded="false" data-toggle="${a.id}">
         <span class="ac-card-main"><b>${esc(a.comercio)}</b><small>${esc(sub.join(' · '))}</small></span>
@@ -222,7 +228,7 @@ export function initAcuerdosAdmin({ api }) {
     const f = d.firma;
     const contacto = a.canal === 'whatsapp' ? `WhatsApp ${a.contacto}` : a.contacto;
     const acciones = [];
-    if (d.link) {
+    if (a.estado === 'enviado' && d.link) {
       acciones.push(`<a class="ac-ad-btn ac-ad-btn--primario" ${ATTR_EXTERNO} data-wa-tel="${esc(d.whatsapp || '')}" data-wa-msg="${esc(d.mensaje)}" href="${esc(urlWhatsapp(d.whatsapp, d.mensaje))}">Abrir en WhatsApp</a>`);
       acciones.push(`<button type="button" class="ac-ad-btn" data-copiar="${esc(d.link)}">Copiar link</button>`);
       acciones.push(`<button type="button" class="ac-ad-btn" data-copiar="${esc(d.mensaje)}">Copiar mensaje</button>`);
@@ -232,6 +238,7 @@ export function initAcuerdosAdmin({ api }) {
       acciones.push(`<button type="button" class="ac-ad-btn ac-ad-btn--peligro" data-anular="${a.id}">Anular</button>`);
 
     return `
+      ${d.cuenta ? cuentaHtml(d) : ''}
       <div class="ac-sec"><h4>Estado</h4><dl class="ac-dl">
         ${fila('Creado', fmt(a.creado_en, true))}
         ${a.estado === 'enviado' ? fila('El link vence', fmt(a.expira)) : ''}
@@ -241,8 +248,8 @@ export function initAcuerdosAdmin({ api }) {
         ${fila('Teléfono', esc(a.telefono))}
       </dl></div>
       <div class="ac-sec"><h4>Qué se acordó</h4><dl class="ac-dl">
-        ${fila('Entregado al firmar', lista(p.unidIg, p.unidWpp, p.unidAlias) + ` (${(p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0)} u)`)}
-        ${(p.pendIg || 0) + (p.pendWpp || 0) + (p.pendAlias || 0) ? fila('Pendiente de entrega', `${lista(p.pendIg, p.pendWpp, p.pendAlias)} · dentro de ${p.diasEntregaPendiente} días de la primera entrega`, true) : ''}
+        ${fila('Entregado al firmar', listaTipos(p.unidIg, p.unidWpp, p.unidAlias) + ` (${(p.unidIg || 0) + (p.unidWpp || 0) + (p.unidAlias || 0)} u)`)}
+        ${(p.pendIg || 0) + (p.pendWpp || 0) + (p.pendAlias || 0) ? fila('Pendiente de entrega', `${listaTipos(p.pendIg, p.pendWpp, p.pendAlias)} · dentro de ${p.diasEntregaPendiente} días de la primera entrega`, true) : ''}
         ${fila('Muestras', `${p.muestras}${p.muestrasDetalle ? ` — ${esc(p.muestrasDetalle)}` : ''}`)}
         ${fila('Precio de rendición', `${pesos(p.precioRendicion)} por unidad`, true)}
         ${fila('Anticipo', `${pesos(p.anticipo)} · ${p.anticipoReembolsable ? 'reembolsable' : 'no reembolsable'}`)}
@@ -267,6 +274,90 @@ export function initAcuerdosAdmin({ api }) {
       </dl>
       <details class="ac-contrato"><summary>Ver el contrato firmado</summary><pre>${esc(f.texto_firmado)}</pre></details></div>` : ''}
       ${acciones.length ? `<div class="ac-ad-acciones">${acciones.join('')}</div>` : ''}`;
+  }
+
+
+  // ---- Cuenta del acuerdo (cuando ya se recibió el anticipo): saldo, movimientos y formularios ----
+  const hoy = () => new Date().toLocaleDateString('en-CA');
+  const saldoTexto = (s) => (s > 0 ? `Debe ${pesos(s)}` : s < 0 ? `A favor del comercio ${pesos(-s)}` : 'En cero');
+  const ESTADO_MOV = {
+    confirmado: () => 'Confirmado',
+    observado: () => 'Observado por el comercio',
+    anulado: () => 'Anulado',
+    pendiente: (m) => (m.cargadoPor === 'admin' ? 'Falta que lo confirme el comercio' : 'Falta que lo confirmes vos'),
+  };
+
+  function movimientoHtml(m, idAcuerdo) {
+    const quien = m.cargadoPor === 'admin' ? 'vos' : 'el comercio';
+    return `<div class="ac-mov ac-mov--${m.estado}">
+      <div class="ac-mov-top"><b>${esc(m.texto)}</b><span class="ac-mov-estado">${esc(ESTADO_MOV[m.estado](m))}</span></div>
+      <small>${fmt(m.fecha)} · lo cargó ${quien} · huella <code>${esc(m.huella)}</code></small>
+      ${m.nota ? `<p class="ac-mov-nota">“${esc(m.nota)}”</p>` : ''}
+      ${m.observacion ? `<p class="ac-mov-obs">El comercio dice: ${esc(m.observacion)}</p>` : ''}
+      ${m.anuladoMotivo ? `<p class="ac-mov-nota">Anulado: ${esc(m.anuladoMotivo)}</p>` : ''}
+      ${m.estado === 'confirmado' && m.confirmadoEn ? `<small>Confirmado ${fmt(m.confirmadoEn, true)}</small>` : ''}
+      ${m.puedeConfirmar || m.puedeAnular ? `<div class="ac-ad-acciones">
+        ${m.puedeConfirmar ? `<button type="button" class="ac-ad-btn ac-ad-btn--primario" data-mov-confirmar="${m.id}" data-ac="${idAcuerdo}">Confirmar</button>` : ''}
+        ${m.puedeAnular ? `<button type="button" class="ac-ad-btn ac-ad-btn--peligro" data-mov-anular="${m.id}" data-ac="${idAcuerdo}">Anular</button>` : ''}
+      </div>` : ''}
+    </div>`;
+  }
+
+  function cuentaHtml(d) {
+    const a = d.acuerdo;
+    const { cuenta: c, movimientos } = d.cuenta;
+    const faltan = (o) => listaTipos(o.ig, o.wpp, o.alias);
+    const hayLiquidacion = movimientos.some((m) => m.tipo === 'liquidacion' && m.estado !== 'anulado');
+    const saldado = a.estado === 'saldado';
+    const soloPagos = c.liquidacionConfirmada;
+    const numCampo = (k, label, v) => `<label class="ac-ad-campo"><span>${label}</span><input data-f="${k}" type="number" inputmode="numeric" min="0" step="1" value="${v || ''}" placeholder="0"></label>`;
+    const camposQty = (pre) =>
+      `${numCampo('ig', 'Instagram', pre?.ig)}${numCampo('wpp', 'WhatsApp', pre?.wpp)}${numCampo('alias', 'Datos de transferencia', pre?.alias)}`;
+    const comunes = `<label class="ac-ad-campo"><span>Fecha</span><input data-f="fecha" type="date" value="${hoy()}"></label>
+      <label class="ac-ad-campo"><span>Nota (opcional)</span><input data-f="nota" maxlength="300"></label>`;
+    const form = (tipo, titulo, cuerpo) => `<div class="ac-reg-form" data-reg-form="${tipo}" hidden>
+      <b>${titulo}</b>${cuerpo}${comunes}
+      <button type="button" class="ac-ad-btn ac-ad-btn--primario" data-reg-enviar="${tipo}" data-ac="${a.id}">Registrar</button>
+    </div>`;
+    const botones = saldado
+      ? ''
+      : `<div class="ac-ad-acciones">
+          ${soloPagos ? '' : '<button type="button" class="ac-ad-btn" data-reg-abrir="entrega">+ Entrega</button><button type="button" class="ac-ad-btn" data-reg-abrir="devolucion">+ Devolución</button>'}
+          <button type="button" class="ac-ad-btn" data-reg-abrir="pago">+ Pago</button>
+          ${!hayLiquidacion && c.entregado.total > 0 ? `<button type="button" class="ac-ad-btn ac-ad-btn--primario" data-liquidar="${a.id}">Liquidar la cuenta</button>` : ''}
+        </div>
+        ${form('entrega', 'Cargar una entrega', camposQty(c.porEntregar))}
+        ${form('devolucion', 'Cargar una devolución', camposQty(null))}
+        ${form('pago', 'Cargar un pago', `<label class="ac-ad-campo"><span>Monto ($)</span><input data-f="monto" type="number" inputmode="decimal" min="0" step="any"></label>
+          <label class="ac-ad-campo"><span>Cómo</span><select data-f="via"><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="mercadopago">Mercado Pago</option></select></label>
+          <label class="ac-ad-campo"><span>Sentido</span><select data-f="sentido"><option value="a_nexttap">El comercio me paga</option><option value="al_comercio">Le devuelvo plata al comercio</option></select></label>`)}`;
+    return `<div class="ac-sec"><h4>Cuenta</h4>
+      <p class="ac-mov-aviso">${saldado ? 'Cuenta saldada: liquidación confirmada por las dos partes y saldo en cero.' : 'Lo que carga una parte lo confirma la otra. Hasta entonces no suma al saldo.'}</p>
+      <dl class="ac-dl">
+        ${fila('Entregado', `${c.entregado.total} de ${c.esperado.total}${c.porEntregar.total ? ` · faltan ${faltan(c.porEntregar)}` : ''}`)}
+        ${fila('Devuelto', c.devuelto.total ? `${c.devuelto.total}` : '')}
+        ${fila('En su poder', `${c.enPoder.total}`)}
+        ${fila('A rendir', `${pesos(c.importe)} (${c.enPoder.total} × ${pesos(c.precio)})`)}
+        ${fila('Anticipo recibido', c.anticipo ? `− ${pesos(c.anticipo)}` : '')}
+        ${fila('Pagos confirmados', c.pagosANextTap ? `− ${pesos(c.pagosANextTap)}` : '')}
+        ${fila('Devuelto al comercio', c.reembolsos ? `+ ${pesos(c.reembolsos)}` : '')}
+        ${fila('Saldo', saldoTexto(c.saldo), true)}
+        ${c.movimientosPendientes ? fila('Esperando confirmación', `${c.movimientosPendientes} movimiento(s)`) : ''}
+      </dl>
+      ${botones}
+      <div class="ac-movs">${movimientos.length ? movimientos.slice().reverse().map((m) => movimientoHtml(m, a.id)).join('') : '<p class="ac-ad-vacio">Todavía no hay movimientos.</p>'}</div>
+      ${d.mensajeCuenta ? `<div class="ac-ad-acciones"><a class="ac-ad-btn" ${ATTR_EXTERNO} data-wa-tel="${esc(d.whatsapp || '')}" data-wa-msg="${esc(d.mensajeCuenta)}" href="${esc(urlWhatsapp(d.whatsapp, d.mensajeCuenta))}">Avisarle al comercio por WhatsApp</a><button type="button" class="ac-ad-btn" data-copiar="${esc(d.link)}">Copiar link de su cuenta</button></div>` : ''}
+    </div>`;
+  }
+
+  // Lee un formulario de movimiento y lo manda al server.
+  async function enviarMovimiento(btn) {
+    const tipo = btn.dataset.regEnviar;
+    const caja = btn.closest('[data-reg-form]');
+    const v = (k) => caja.querySelector(`[data-f="${k}"]`)?.value ?? '';
+    const detalle = tipo === 'pago' ? { monto: v('monto'), via: v('via'), sentido: v('sentido') } : { ig: v('ig'), wpp: v('wpp'), alias: v('alias') };
+    await api(`/acuerdos/${btn.dataset.ac}/movimientos`, { method: 'POST', body: JSON.stringify({ tipo, detalle, fecha: v('fecha') || undefined, nota: v('nota') }) });
+    await listar();
   }
 
   async function generar() {
@@ -325,7 +416,28 @@ export function initAcuerdosAdmin({ api }) {
       else if (b.id === 'ac-ad-copiar-link') await copiar($('ac-ad-link').value, b);
       else if (b.id === 'ac-ad-copiar-msg') await copiar($('ac-ad-mensaje').value, b);
       else if (b.dataset.copiar) await copiar(b.dataset.copiar, b);
-      else if (b.dataset.pagado) {
+      else if (b.dataset.regAbrir) {
+        const caja = b.closest('.ac-sec').querySelector(`[data-reg-form="${b.dataset.regAbrir}"]`);
+        const estabaAbierta = !caja.hidden;
+        b.closest('.ac-sec').querySelectorAll('[data-reg-form]').forEach((f) => (f.hidden = true));
+        caja.hidden = estabaAbierta;
+      } else if (b.dataset.regEnviar) {
+        b.disabled = true;
+        try { await enviarMovimiento(b); } finally { b.disabled = false; }
+      } else if (b.dataset.movConfirmar) {
+        if (!confirm('¿Confirmás este movimiento? Una vez confirmado no se puede borrar.')) return;
+        await api(`/acuerdos/${b.dataset.ac}/movimientos/${b.dataset.movConfirmar}/confirmar`, { method: 'POST', body: '{}' });
+        await listar();
+      } else if (b.dataset.movAnular) {
+        const motivo = prompt('¿Por qué lo anulás? (queda asentado)');
+        if (!motivo) return;
+        await api(`/acuerdos/${b.dataset.ac}/movimientos/${b.dataset.movAnular}/anular`, { method: 'POST', body: JSON.stringify({ motivo }) });
+        await listar();
+      } else if (b.dataset.liquidar) {
+        if (!confirm('¿Liquidar la cuenta? Se arma una foto de lo entregado, devuelto y pagado, y el comercio tiene que confirmarla.')) return;
+        await api(`/acuerdos/${b.dataset.liquidar}/liquidar`, { method: 'POST', body: '{}' });
+        await listar();
+      } else if (b.dataset.pagado) {
         if (!confirm('¿Confirmás que ya recibiste el anticipo?')) return;
         await api(`/acuerdos/${b.dataset.pagado}/anticipo-pagado`, { method: 'POST', body: JSON.stringify({ via: 'transferencia' }) });
         await listar();

@@ -93,3 +93,26 @@
   .ac-dl { grid-template-columns: 1fr 1fr; }
   .ac-ad-btn { width: auto; }
 }
+
+/* Cuenta del acuerdo: movimientos y formularios */
+.ac-mov-aviso { color: var(--paper-dim, #C9CDC4); font-size: 0.88rem; margin: 0 0 10px; }
+.ac-movs { display: grid; gap: 10px; margin-top: 12px; }
+.ac-mov { border: 1px solid var(--ac-line); border-radius: 12px; background: var(--ac-card-2); padding: 12px; display: grid; gap: 6px; }
+.ac-mov-top { display: grid; gap: 4px; }
+.ac-mov-top b { overflow-wrap: anywhere; }
+.ac-mov-estado { font-size: 0.78rem; font-weight: 600; color: var(--paper-dim, #C9CDC4); }
+.ac-mov small { color: var(--paper-dim, #C9CDC4); font-size: 0.8rem; overflow-wrap: anywhere; }
+.ac-mov code { font-size: 0.78rem; }
+.ac-mov-nota { margin: 0; font-size: 0.88rem; color: var(--paper-dim, #C9CDC4); overflow-wrap: anywhere; }
+.ac-mov-obs { margin: 0; font-size: 0.9rem; color: #F2B84B; overflow-wrap: anywhere; }
+.ac-mov--confirmado { border-left: 3px solid #4CC98C; }
+.ac-mov--confirmado .ac-mov-estado { color: #4CC98C; }
+.ac-mov--pendiente { border-left: 3px solid var(--violet, #7B5CFF); }
+.ac-mov--pendiente .ac-mov-estado { color: #b6a3ff; }
+.ac-mov--observado { border-left: 3px solid #F2B84B; }
+.ac-mov--observado .ac-mov-estado { color: #F2B84B; }
+.ac-mov--anulado { opacity: .6; border-left: 3px solid #9aa0a6; }
+.ac-mov--anulado b { text-decoration: line-through; }
+.ac-reg-form { display: grid; gap: 12px; margin: 12px 0; padding: 14px; border: 1px solid var(--violet, #7B5CFF); border-radius: 12px; background: var(--ac-card); }
+.ac-reg-form[hidden] { display: none; }
+.ac-sec .ac-ad-acciones { margin-top: 10px; }

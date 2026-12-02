@@ -14,7 +14,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 async function api(ruta, cuerpo) {
   const res = await fetch(`${API_BASE}/api/acuerdos/${encodeURIComponent(token)}${ruta}`, {
     method: cuerpo ? 'POST' : 'GET',
-    headers: cuerpo ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { ...(cuerpo ? { 'Content-Type': 'application/json' } : {}), ...(sesionCuenta ? { 'x-acuerdo-sesion': sesionCuenta } : {}) },
     body: cuerpo ? JSON.stringify(cuerpo) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -29,7 +29,7 @@ function estado(id, texto, tipo = '') {
 }
 
 function mostrar(id) {
-  for (const s of ['ac-cargando', 'ac-error', 'ac-paso-verificar', 'ac-paso-firmar', 'ac-paso-listo']) $(s).hidden = s !== id;
+  for (const s of ['ac-cargando', 'ac-error', 'ac-paso-verificar', 'ac-paso-firmar', 'ac-paso-listo', 'ac-paso-gate', 'ac-paso-cuenta']) $(s).hidden = s !== id;
   window.scrollTo(0, 0);
 }
 
@@ -49,10 +49,7 @@ async function cargar() {
     return mostrarError(err.message);
   }
   if (d.estado === 'vencido') return mostrarError('Este link venció. Pedile a NextTap uno nuevo.');
-  if (d.estado !== 'enviado') {
-    $('ac-anticipo').textContent = d.anticipoTexto;
-    return mostrar('ac-paso-listo');
-  }
+  if (d.estado !== 'enviado') return mostrarGate(d); // ya firmado: entra a su cuenta
   $('ac-comercio').textContent = d.comercio;
   const wa = d.canal === 'whatsapp';
   $('ac-mail').textContent = d.contactoEnmascarado;
@@ -143,5 +140,148 @@ $('ac-codigo').addEventListener('keydown', (e) => e.key === 'Enter' && verificar
 $('ac-form').addEventListener('submit', firmar);
 for (const id of ['ac-c1', 'ac-c2', 'ac-c3']) $(id).addEventListener('change', actualizarBoton);
 $('ac-firma').addEventListener('input', actualizarBoton);
+
+
+// ---- Tu cuenta (acuerdo ya firmado) ----
+let sesionCuenta = '';
+const pesos = (n) => `$${Math.round(Number(n)).toLocaleString('es-AR')}`;
+const fmtFecha = (v, hora = false) => {
+  if (!v) return '—';
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? new Date(`${v}T12:00:00`) : new Date(v);
+  return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric', ...(hora ? { hour: '2-digit', minute: '2-digit' } : {}) });
+};
+const ESTADO_MOV = {
+  confirmado: () => 'Confirmado',
+  observado: () => 'Observaste este movimiento: NextTap lo revisa',
+  anulado: () => 'Anulado',
+  pendiente: (m) => (m.cargadoPor === 'admin' ? 'Falta tu confirmación' : 'Falta que lo confirme NextTap'),
+};
+
+function mostrarGate(d) {
+  $('ac-gate-comercio').textContent = d.comercio;
+  $('ac-gate-texto').innerHTML = `Para ver tu cuenta, verificamos tu ${d.canal === 'whatsapp' ? 'WhatsApp' : 'mail'}: <b>${esc(d.contactoEnmascarado)}</b>.`;
+  mostrar('ac-paso-gate');
+}
+
+async function pedirCodigoGate() {
+  $('ac-gate-pedir').disabled = true;
+  estado('ac-gate-estado', 'Enviando…');
+  try {
+    const r = await api('/codigo', {});
+    $('ac-gate-caja').hidden = false;
+    $('ac-gate-pedir').hidden = true;
+    estado('ac-gate-estado', r.canal === 'whatsapp' ? `Te lo mandamos por WhatsApp (${r.contactoEnmascarado}).` : `Te lo mandamos a ${r.contactoEnmascarado}. Revisá también spam.`, 'ok');
+    $('ac-gate-codigo').focus();
+  } catch (err) {
+    $('ac-gate-pedir').disabled = false;
+    estado('ac-gate-estado', err.message, 'error');
+  }
+}
+
+async function verificarGate() {
+  estado('ac-gate-estado', 'Verificando…');
+  try {
+    const r = await api('/verificar', { codigo: $('ac-gate-codigo').value });
+    sesionCuenta = r.sesion;
+    await cargarCuenta();
+  } catch (err) {
+    estado('ac-gate-estado', err.message, 'error');
+  }
+}
+
+function movimientoHtml(m) {
+  const quien = m.cargadoPor === 'admin' ? 'NextTap' : 'vos';
+  return `<div class="ac-mov ac-mov--${m.estado}">
+    <div class="ac-mov-top"><b>${esc(m.texto)}</b><span class="ac-mov-estado">${esc(ESTADO_MOV[m.estado](m))}</span></div>
+    <small>${fmtFecha(m.fecha)} · lo cargó ${quien}${m.confirmadoEn ? ` · confirmado ${fmtFecha(m.confirmadoEn, true)}` : ''}</small>
+    ${m.nota ? `<p class="ac-mov-nota">“${esc(m.nota)}”</p>` : ''}
+    ${m.observacion ? `<p class="ac-mov-obs">Tu observación: ${esc(m.observacion)}</p>` : ''}
+    ${m.anuladoMotivo ? `<p class="ac-mov-nota">Anulado: ${esc(m.anuladoMotivo)}</p>` : ''}
+    ${m.puedeConfirmar || m.puedeObservar || m.puedeAnular ? `<div class="ac-mov-acc">
+      ${m.puedeConfirmar ? `<button type="button" class="ac-btn" data-mov-confirmar="${m.id}">Confirmar</button>` : ''}
+      ${m.puedeObservar ? `<button type="button" class="ac-btn ac-btn--sec" data-mov-observar="${m.id}">No coincide</button>` : ''}
+      ${m.puedeAnular ? `<button type="button" class="ac-btn ac-btn--sec" data-mov-anular="${m.id}">Anular</button>` : ''}
+    </div>` : ''}
+  </div>`;
+}
+
+function pintarCuenta(d) {
+  const c = d.cuenta;
+  const faltan = [c.porEntregar.ig && `${c.porEntregar.ig} de Instagram`, c.porEntregar.wpp && `${c.porEntregar.wpp} de WhatsApp`, c.porEntregar.alias && `${c.porEntregar.alias} de Datos de transferencia`].filter(Boolean).join(' y ');
+  const fila = (dt, dd, fuerte = false) => (dd ? `<div><dt>${esc(dt)}</dt><dd${fuerte ? ' class="ac-fuerte"' : ''}>${dd}</dd></div>` : '');
+  $('ac-cuenta-kicker').textContent = `${d.comercio}${d.firmante ? ` · firmó ${d.firmante}` : ''}`;
+  const aviso =
+    d.estado === 'firmado' ? `Todavía no recibimos el anticipo de ${d.anticipoTexto}. Cuando llegue vas a ver acá las entregas.`
+    : d.estado === 'saldado' ? 'Cuenta saldada ✓: la liquidación está confirmada por las dos partes y el saldo es cero.'
+    : d.diaCobro ? `Día de cobro: ${fmtFecha(d.diaCobro)}.` : 'El día de cobro se fija con la fecha de la primera entrega.';
+  $('ac-cuenta-aviso').textContent = aviso;
+  const saldo = c.saldo > 0 ? `Debés ${pesos(c.saldo)}` : c.saldo < 0 ? `Tenés ${pesos(-c.saldo)} a tu favor` : 'En cero';
+  $('ac-cuenta-resumen').innerHTML =
+    d.estado === 'firmado'
+      ? ''
+      : [
+          fila('Entregado', `${c.entregado.total} de ${c.esperado.total}${c.porEntregar.total ? ` · faltan ${faltan}` : ''}`),
+          fila('Devuelto', c.devuelto.total ? String(c.devuelto.total) : ''),
+          fila('En tu poder', String(c.enPoder.total)),
+          fila('A rendir', `${pesos(c.importe)} (${c.enPoder.total} × ${pesos(c.precio)})`),
+          fila('Anticipo', c.anticipo ? `− ${pesos(c.anticipo)}` : ''),
+          fila('Pagos confirmados', c.pagosANextTap ? `− ${pesos(c.pagosANextTap)}` : ''),
+          fila('Te devolvimos', c.reembolsos ? `+ ${pesos(c.reembolsos)}` : ''),
+          fila('Saldo', saldo, true),
+        ].join('');
+  $('ac-cuenta-movs').innerHTML = d.movimientos.length
+    ? d.movimientos.slice().reverse().map(movimientoHtml).join('')
+    : '<p class="ac-cuenta-aviso">Todavía no hay movimientos.</p>';
+  $('ac-pago-caja').hidden = d.estado !== 'pagado';
+  $('ac-pago-fecha').value = new Date().toLocaleDateString('en-CA');
+  mostrar('ac-paso-cuenta');
+}
+
+async function cargarCuenta() {
+  pintarCuenta(await api('/cuenta'));
+}
+
+async function accionMovimiento(ruta, cuerpo) {
+  estado('ac-cuenta-estado', 'Guardando…');
+  try {
+    await api(ruta, cuerpo || {});
+    estado('ac-cuenta-estado', 'Listo.', 'ok');
+    await cargarCuenta();
+  } catch (err) {
+    estado('ac-cuenta-estado', err.message, 'error');
+  }
+}
+
+async function avisarPago(e) {
+  e.preventDefault();
+  estado('ac-cuenta-estado', 'Enviando…');
+  try {
+    await api('/pagos', { monto: $('ac-pago-monto').value, via: $('ac-pago-via').value, fecha: $('ac-pago-fecha').value, nota: $('ac-pago-nota').value });
+    $('ac-pago-monto').value = '';
+    $('ac-pago-nota').value = '';
+    await cargarCuenta();
+    estado('ac-cuenta-estado', 'Avisamos a NextTap. Cuando lo confirme, suma a tu saldo.', 'ok');
+  } catch (err) {
+    estado('ac-cuenta-estado', err.message, 'error');
+  }
+}
+
+$('ac-gate-pedir').addEventListener('click', pedirCodigoGate);
+$('ac-gate-reenviar').addEventListener('click', pedirCodigoGate);
+$('ac-gate-verificar').addEventListener('click', verificarGate);
+$('ac-gate-codigo').addEventListener('keydown', (e) => e.key === 'Enter' && verificarGate());
+$('ac-pago-form').addEventListener('submit', avisarPago);
+$('ac-paso-cuenta').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.movConfirmar) {
+    if (confirm('¿Confirmás este movimiento? Una vez confirmado no se puede borrar.')) accionMovimiento(`/movimientos/${b.dataset.movConfirmar}/confirmar`);
+  } else if (b.dataset.movObservar) {
+    const nota = prompt('¿Qué no coincide? Contanos y NextTap lo revisa.');
+    if (nota) accionMovimiento(`/movimientos/${b.dataset.movObservar}/observar`, { nota });
+  } else if (b.dataset.movAnular) {
+    if (confirm('¿Anular este aviso de pago?')) accionMovimiento(`/movimientos/${b.dataset.movAnular}/anular`, { motivo: 'Lo cargué mal' });
+  }
+});
 
 cargar();
