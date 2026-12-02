@@ -204,9 +204,12 @@
       <div class="kicker step-kicker"></div>
       <h3>Confirmá y pagá</h3>
       <div class="wizard-summary" id="wizard-summary"></div>
-      <div class="wizard-codigo" id="wizard-codigo">
-        <input type="text" id="codigo-input" placeholder="¿Tenés un código promocional?" autocomplete="off" maxlength="32" />
-        <button type="button" class="btn-secondary" id="codigo-aplicar">Aplicar</button>
+      <div class="wizard-codigo modal-form" id="wizard-codigo">
+        <label>
+          <span>¿Tenés un código promocional?</span>
+          <input type="text" id="codigo-input" placeholder="Escribilo acá" autocomplete="off" maxlength="32" />
+        </label>
+        <button type="button" class="btn-ghost" id="codigo-aplicar">Aplicar</button>
         <p class="modal-status" id="codigo-status"></p>
       </div>
       <button type="button" class="btn-primary modal-submit" id="wizard-pay">Pagar</button>
