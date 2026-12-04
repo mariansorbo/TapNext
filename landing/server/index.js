@@ -1166,6 +1166,19 @@ app.get('/api/public/vendedores/:ref/stock', async (req, res) => {
   });
 });
 
+// Disponibilidad real para la compra online (pedido.html): combos modelo+función
+// con unidades en_stock, de cualquier vendedor o sin asignar (reservarUnidad
+// también tira de ahí). Sin función o sin modelo no arma combo vendible.
+app.get('/api/public/disponibilidad', async (req, res) => {
+  const rows = await all(
+    `SELECT modelo, funcion, COUNT(*) AS cantidad
+     FROM stickers_actual
+     WHERE estado = 'en_stock' AND modelo IS NOT NULL AND funcion IS NOT NULL
+     GROUP BY modelo, funcion`
+  );
+  res.json({ combos: rows.map((r) => ({ modelo: r.modelo, funcion: r.funcion, cantidad: Number(r.cantidad) })) });
+});
+
 // Precio por modelo — lo usa el wizard de compra para calcular el total.
 app.get('/api/public/precios', async (req, res) => {
   const rows = await all('SELECT modelo, precio FROM precios');
@@ -1358,7 +1371,10 @@ async function reservarUnidad({ vendedorId, modelo, funcion, excluir = [] }) {
   const intentos = [];
   if (vendedorId && funcion) intentos.push(['vendedor_id = ? AND funcion = ?', [vendedorId, funcion]]);
   if (vendedorId) intentos.push(['vendedor_id = ?', [vendedorId]]);
-  intentos.push(['TRUE', []]);
+  // Stock global: si se pidió una función, tiene que coincidir (la compra online
+  // ve solo combos con stock real de esa función). Sin función, cualquiera.
+  if (funcion) intentos.push(['funcion = ?', [funcion]]);
+  else intentos.push(['TRUE', []]);
 
   for (const [extraClause, extraArgs] of intentos) {
     const row = await get(

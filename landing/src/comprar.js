@@ -184,12 +184,34 @@ const MODEL_CHOICES = ['llavero', 'tarjeta', 'placa'];
 // muestran pero deshabilitados (ver renderCombos). pedidoFullCatalogo.html
 // muestra el catálogo completo, sin esta restricción. Ajustar acá cuando haya
 // stock real de tarjeta/placa.
-const MODELOS_DISPONIBLES = ['llavero'];
-// Ídem con las funciones: en pedido.html hoy sólo se puede cargar
-// whatsapp/instagram en el NFC — el resto de FUNCTIONS ni se ofrece en ese
-// paso (no "deshabilitada", directamente no aparece). Ajustar cuando se sumen
-// más funciones reales.
+// Respaldo si falla la consulta de disponibilidad.
+const MODELOS_DISPONIBLES = ['llavero', 'tarjeta'];
 const FUNCIONES_DISPONIBLES = ['whatsapp', 'instagram'];
+// Disponibilidad real (GET /public/disponibilidad) para pedido.html: Map
+// "modelo__funcion" -> unidades en stock. null = todavía no cargó (o falló) y
+// se usan las listas de respaldo de arriba.
+let disponibilidad = null;
+const stockDe = (modelId, funcId) => disponibilidad?.get(`${modelId}__${funcId}`) || 0;
+const funcionDisponible = (funcId) => disponibilidad
+  ? MODEL_CHOICES.some((m) => stockDe(m, funcId) > 0)
+  : FUNCIONES_DISPONIBLES.includes(funcId);
+const modeloDisponible = (modelId, funcId) => disponibilidad
+  ? stockDe(modelId, funcId) > 0
+  : MODELOS_DISPONIBLES.includes(modelId);
+if (isLimitado) {
+  fetch('/api/public/disponibilidad')
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
+    .then((data) => {
+      disponibilidad = new Map((data.combos || []).map((c) => [`${c.modelo}__${c.funcion}`, c.cantidad]));
+      renderFuncOptions();
+      if (state.selectedFunction) {
+        const f = state.selectedFunction;
+        state.selectedFunction = null;
+        selectFunction(f);
+      }
+    })
+    .catch(() => {});
+}
 const funcOptions = document.getElementById('func-options');
 
 function renderFuncOptions() {
@@ -199,7 +221,7 @@ function renderFuncOptions() {
     // Igual que los modelos sin stock en renderCombos: en pedido.html (isLimitado)
     // las funciones que todavía no se pueden cargar se VEN (mismo catálogo que
     // pedidoFullCatalogo.html) pero deshabilitadas, no ocultas.
-    const disponible = !isLimitado || FUNCIONES_DISPONIBLES.includes(fn.id);
+    const disponible = !isLimitado || funcionDisponible(fn.id);
     if (!disponible) {
       const card = document.createElement('div');
       card.className = 'option-card is-disabled';
@@ -241,8 +263,8 @@ function selectFunction(funcId) {
   // pedido con varias (ej. un llavero de Instagram + uno de WhatsApp). Los ids
   // de combo incluyen la función, así que no se pisan.
   comboItems = MODEL_CHOICES.map((modelId) => ({
-    ...comboItem(funcId, modelId, MAX_POR_COMBO, 'model'),
-    disponible: !isLimitado || MODELOS_DISPONIBLES.includes(modelId),
+    ...comboItem(funcId, modelId, isLimitado && disponibilidad ? stockDe(modelId, funcId) : MAX_POR_COMBO, 'model'),
+    disponible: !isLimitado || modeloDisponible(modelId, funcId),
   }));
   comboItems.forEach((c) => combosVistos.set(c.id, c));
   renderFuncOptions();
