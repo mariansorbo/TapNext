@@ -12,8 +12,11 @@
 // Variables de entorno:
 //   ANTHROPIC_API_KEY   clave de la API de Claude (la cargás vos en el .env / Render)
 //   CONTACTOS_MODELO    opcional; por defecto claude-sonnet-5-5
+//   GEMINI_API_KEY      si no hay clave de Claude, el agente usa Gemini (la misma clave de la lectura de tarjetas)
 //
-// Privacidad: al generar un mensaje se manda a Anthropic la ficha de ese contacto y su chat.
+// Privacidad: al generar un mensaje se manda a Anthropic (o a Google, si se usa Gemini) la ficha de ese contacto y su chat.
+
+import { generarTextoConGemini, IaError } from './contactos-ia.js';
 
 const MODELO = () => process.env.CONTACTOS_MODELO || 'claude-sonnet-5-5';
 
@@ -74,8 +77,19 @@ export function armarContexto({ instrucciones, contacto, envios = [], chat = [],
   ].join('\n');
 }
 
+export const agenteDisponible = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.GEMINI_API_KEY);
+
+/** Redacta con Claude si hay clave de Anthropic; si no, con Gemini. Sin ninguna de las dos avisa. */
 export async function redactarMensaje(contexto) {
   const clave = process.env.ANTHROPIC_API_KEY;
+  if (!clave && process.env.GEMINI_API_KEY) {
+    try {
+      return (await generarTextoConGemini(SISTEMA, contexto)).replace(/^["“]|["”]$/g, '').trim();
+    } catch (err) {
+      if (err instanceof IaError) throw new AgenteError(err.message, err.codigo);
+      throw err;
+    }
+  }
   if (!clave) throw new AgenteError('AGENTE_NO_CONFIGURADO', 503);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -106,7 +120,7 @@ export function registrarRutasAgente(router, { q, wrap, ContactoError, parseId, 
   router.get(
     '/contactos/agente',
     wrap(async (_req, res) => {
-      res.json({ instrucciones: (await instruccionesGuardadas()) || INSTRUCCIONES_BASE, disponible: Boolean(process.env.ANTHROPIC_API_KEY) });
+      res.json({ instrucciones: (await instruccionesGuardadas()) || INSTRUCCIONES_BASE, disponible: agenteDisponible() });
     })
   );
 

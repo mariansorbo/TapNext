@@ -1,16 +1,15 @@
-// Lectura de tarjetas con una IA de visión (Gemini de Google, plan gratuito).
-// Entiende qué es nombre, empresa, cargo, teléfono de WhatsApp, etc., cosa que el OCR
-// del navegador (Tesseract) no hace bien. Es opcional: sin GEMINI_API_KEY el endpoint
-// avisa y la solapa Contactos sigue con el lector del navegador.
+// IA de Google (Gemini, plan gratuito) para la solapa Contactos:
+//   - leerTarjetaConIA: lee la foto de una tarjeta (visión) y devuelve nombre, empresa, rubro, teléfonos…
+//   - generarTextoConGemini: redacta texto (lo usa el agente de mensajes cuando no hay clave de Claude).
+// Es opcional: sin GEMINI_API_KEY la solapa sigue con el lector del navegador (Tesseract).
 //
 //   GEMINI_API_KEY   clave gratis de https://aistudio.google.com/apikey (va en el .env / Render)
-//   GEMINI_MODEL     opcional; por defecto se elige solo un modelo "flash" disponible
+//   GEMINI_MODEL     opcional; por defecto se prueban los modelos "flash" vigentes de la cuenta
 //
-// Ojo con la privacidad: en el plan gratuito Google puede usar lo que se manda para
-// mejorar sus productos. Acá solo viaja la foto de la tarjeta, nunca otros datos.
+// Ojo con la privacidad: en el plan gratuito Google puede usar lo que se manda para mejorar sus
+// productos. Acá solo viaja la foto de la tarjeta o el contexto de un contacto, nunca otros datos.
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const MODELOS_PREFERIDOS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
 
 export const iaDisponible = () => Boolean(process.env.GEMINI_API_KEY);
 
@@ -47,38 +46,106 @@ const ESQUEMA = {
   },
 };
 
-class IaError extends Error {
+export class IaError extends Error {
   constructor(mensaje, codigo = 502) {
     super(mensaje);
     this.codigo = codigo;
   }
 }
 
-let modeloElegido = null;
+// ---------------------------------------------------------------- elección de modelo
+// Google retira modelos seguido ("gemini-2.5-flash ya no está disponible para cuentas nuevas"): en vez de fijar
+// uno, se listan los de la cuenta y se prueban en orden hasta que uno responda. Primero los "lite" (responden en
+// ~3 s; los flash grandes tardan 15-20 s y suelen estar saturados en el plan gratis), de la versión más nueva a la
+// más vieja; después los flash. Cada intento tiene tope de tiempo. El que anda se recuerda un rato.
+let modelos = { lista: null, hasta: 0 };
+let ultimoQueAnda = null;
 
-// Los nombres de modelo cambian con el tiempo: si el preferido ya no existe, se busca uno "flash" vigente.
-async function elegirModelo(clave) {
-  if (process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL;
-  if (modeloElegido) return modeloElegido;
-  try {
-    const res = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': clave } });
-    if (res.ok) {
-      const { models = [] } = await res.json();
-      const ok = models
-        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map((m) => m.name.replace(/^models\//, ''));
-      modeloElegido =
-        MODELOS_PREFERIDOS.find((m) => ok.includes(m)) ||
-        ok.filter((m) => /flash/.test(m) && !/(lite|image|tts|thinking|preview|exp|live|audio)/.test(m)).sort().pop() ||
-        MODELOS_PREFERIDOS[0];
-      return modeloElegido;
-    }
-  } catch {
-    /* sin listado: se prueba con el preferido */
-  }
-  return MODELOS_PREFERIDOS[0];
+function versionDe(nombre) {
+  const m = /^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$/.exec(nombre);
+  return m ? { v: parseFloat(m[1]), lite: Boolean(m[2]) } : null;
 }
 
+async function candidatos(clave) {
+  if (process.env.GEMINI_MODEL) return [process.env.GEMINI_MODEL];
+  if (!modelos.lista || Date.now() > modelos.hasta) {
+    let nombres = [];
+    try {
+      const res = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': clave } });
+      if (res.ok) {
+        const { models = [] } = await res.json();
+        nombres = models.filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace(/^models\//, ''));
+      }
+    } catch {
+      /* sin listado: se usan los alias */
+    }
+    const estables = nombres
+      .map((n) => ({ n, ...versionDe(n) }))
+      .filter((x) => x.v)
+      .sort((a, b) => Number(b.lite) - Number(a.lite) || b.v - a.v)
+      .map((x) => x.n);
+    modelos = { lista: [...estables.slice(0, 6), 'gemini-flash-lite-latest', 'gemini-flash-latest'], hasta: Date.now() + 60 * 60 * 1000 };
+  }
+  return ultimoQueAnda ? [ultimoQueAnda, ...modelos.lista.filter((m) => m !== ultimoQueAnda)] : modelos.lista;
+}
+
+/**
+ * Llama a generateContent probando modelos hasta que uno responda. 404 (retirado), 503 (saturado),
+ * 429 (cuota de ese modelo) y 500 pasan al siguiente; 400/403 es la clave y corta.
+ */
+async function llamarGemini(cuerpo) {
+  const clave = process.env.GEMINI_API_KEY;
+  if (!clave) throw new IaError('IA_NO_CONFIGURADA', 503);
+  let ultimo = 502;
+  for (const modelo of (await candidatos(clave)).slice(0, 6)) {
+    let res;
+    try {
+      res = await fetch(`${BASE}/models/${encodeURIComponent(modelo)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': clave, 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo),
+        signal: AbortSignal.timeout(20000), // un modelo lento no deja colgado el pedido: se pasa al siguiente
+      });
+    } catch {
+      ultimo = 504;
+      continue;
+    }
+    if (res.ok) {
+      ultimoQueAnda = modelo;
+      return res.json();
+    }
+    ultimo = res.status;
+    if ([404, 429, 500, 503].includes(res.status)) {
+      if (res.status === 404 && modelo === ultimoQueAnda) ultimoQueAnda = null;
+      continue;
+    }
+    if (res.status === 400 || res.status === 403) {
+      console.error('[contactos-ia]', res.status, (await res.text()).slice(0, 300));
+      throw new IaError('La clave de la IA no es válida o no tiene permiso.', 502);
+    }
+    throw new IaError(`La IA respondió ${res.status}.`, 502);
+  }
+  modelos = { lista: null, hasta: 0 }; // la próxima vez se vuelve a listar
+  if (ultimo === 504) throw new IaError('La IA tardó demasiado en responder. Probá de nuevo.', 504);
+  if (ultimo === 429) throw new IaError('Se agotó la cuota gratuita de la IA por ahora. Probá en un rato.', 429);
+  throw new IaError('La IA está saturada o sin modelos disponibles ahora. Probá en un rato.', 503);
+}
+
+const textoDe = (cuerpo) => cuerpo?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+
+/** Redacta texto con Gemini (system + user). Lo usa el agente de mensajes si no hay clave de Claude. */
+export async function generarTextoConGemini(sistema, usuario) {
+  const cuerpo = await llamarGemini({
+    systemInstruction: { parts: [{ text: sistema }] },
+    contents: [{ role: 'user', parts: [{ text: usuario }] }],
+    generationConfig: { temperature: 0.7, maxOutputTokens: 2000 },
+  });
+  const texto = textoDe(cuerpo).trim();
+  if (!texto) throw new IaError('La IA no devolvió ningún mensaje.', 502);
+  return texto;
+}
+
+// ---------------------------------------------------------------- lectura de tarjetas
 const limpiar = (v, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
@@ -138,29 +205,12 @@ export function normalizarDatos(crudo) {
  * si falta la clave, si se agotó la cuota gratuita o si la respuesta no sirve.
  */
 export async function leerTarjetaConIA(buffer, mime = 'image/jpeg') {
-  const clave = process.env.GEMINI_API_KEY;
-  if (!clave) throw new IaError('IA_NO_CONFIGURADA', 503);
-  const modelo = await elegirModelo(clave);
-  const res = await fetch(`${BASE}/models/${encodeURIComponent(modelo)}:generateContent`, {
-    method: 'POST',
-    headers: { 'x-goog-api-key': clave, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: PROMPT }, { inlineData: { mimeType: mime, data: buffer.toString('base64') } }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: ESQUEMA },
-    }),
+  const cuerpo = await llamarGemini({
+    contents: [{ parts: [{ text: PROMPT }, { inlineData: { mimeType: mime, data: buffer.toString('base64') } }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: ESQUEMA },
   });
-  if (res.status === 404) modeloElegido = null; // el modelo ya no existe: la próxima vez se vuelve a buscar
-  if (res.status === 429) throw new IaError('Se agotó la cuota gratuita de la IA por ahora. Se usa el lector del navegador.', 429);
-  if (res.status === 400 || res.status === 403) {
-    const detalle = await res.text();
-    console.error('[contactos-ia]', res.status, detalle.slice(0, 300));
-    throw new IaError('La clave de la IA no es válida o no tiene permiso.', 502);
-  }
-  if (!res.ok) throw new IaError(`La IA respondió ${res.status}.`, 502);
-  const cuerpo = await res.json();
-  const texto = cuerpo?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
   try {
-    return normalizarDatos(JSON.parse(texto));
+    return normalizarDatos(JSON.parse(textoDe(cuerpo)));
   } catch {
     throw new IaError('La IA devolvió una respuesta que no se pudo leer.', 502);
   }

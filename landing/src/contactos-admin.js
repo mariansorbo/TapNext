@@ -301,8 +301,16 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
     }
   }
 
+  // La vía con la que se redacta y se abre el mensaje: la que elegiste o, si no elegiste ninguna (o es "Visita"),
+  // la que mejor encaja con los datos del contacto: WhatsApp si hay celular, si no Instagram, si no mail.
+  function viaDe(c) {
+    if (c.via && c.via !== 'visita') return c.via;
+    if (telefonoWhatsapp(c.telefono) || telefonoWhatsapp(c.telefonoOtro)) return 'wpp';
+    return c.instagram ? 'ig' : c.mail ? 'mail' : 'wpp';
+  }
+
   function mensajeDe(c) {
-    return mensajesEditados.get(c.id) ?? armarMensaje(c, c.proposito, c.via || 'wpp');
+    return mensajesEditados.get(c.id) ?? armarMensaje(c, c.proposito, viaDe(c));
   }
 
   // La charla se lee en el celular, de las notificaciones de WhatsApp Business: NO se guarda en el servidor.
@@ -361,9 +369,9 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
   }
 
   function detalleHtml(c) {
-    const via = c.via || '';
-    const link = via ? linkContacto(c, via, mensajeDe(c), c.proposito) : '';
-    const faltaDato = via && via !== 'visita' && !link;
+    const via = viaDe(c);
+    const link = linkContacto(c, via, mensajeDe(c), c.proposito);
+    const faltaDato = !link;
     return `
       <div class="ct-det">
         <div class="ct-det-fotos">${c.tiene_foto ? '<img data-foto-id="1" alt="Frente">' : ''}${c.tiene_foto2 ? '<img data-foto-id="2" alt="Dorso">' : ''}</div>
@@ -375,13 +383,14 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
         <div class="ct-grupo"><span class="ct-rotulo">Por dónde</span><div class="ct-chips">${chips(VIAS, c.via, 'cvia')}</div></div>
         <label class="ct-campo"><span>Qué quiero decirle / responderle <small>(la IA lo usa para redactar)</small></span><textarea data-edit="intencion" rows="2" placeholder="Ej: confirmarle la visita del martes y mandarle el detalle del kit">${esc(c.intencion)}</textarea></label>
         <div class="ct-charla" data-charla><span class="ct-rotulo">💬 Charla reciente de WhatsApp</span><p class="ct-ayuda">${CHATS() ? 'Cargando…' : 'La charla se lee desde la app del celular (de las notificaciones de WhatsApp Business). Desde el navegador no está disponible.'}</p></div>
-        ${via && via !== 'visita' ? `<div class="ct-ia-fila"><button type="button" class="ct-btn ct-btn-ia" data-act="generar">✨ Generar mensaje con IA</button><small data-ia-estado></small></div>
+        ${(!c.via || c.via === 'visita') ? `<p class="ct-ayuda">Vía sugerida: <b>${esc(VIAS[via])}</b> (según los datos del contacto). Elegí otra arriba si preferís.</p>` : ''}
+        ${`<div class="ct-ia-fila"><button type="button" class="ct-btn ct-btn-ia" data-act="generar">✨ Generar mensaje con IA</button><small data-ia-estado></small></div>
           <label class="ct-campo"><span>Mensaje</span><textarea data-msg rows="5">${esc(mensajeDe(c))}</textarea></label>
           ${via === 'ig' ? '<p class="ct-ayuda">Instagram no deja precargar el texto: se copia solo y lo pegás en el chat.</p>' : ''}
           ${via === 'mail' ? '<p class="ct-ayuda">Se abre el mail ya escrito, sin enviar. Mandalo solo a mails verificados.</p>' : ''}
           ${faltaDato ? `<p class="ct-ayuda is-error">Falta ${via === 'wpp' || via === 'llamar' ? 'un teléfono válido' : via === 'ig' ? 'el Instagram' : 'el mail'} para esta vía.</p>` : ''}
-          <button type="button" class="ct-guardar" data-act="contactar" ${faltaDato ? 'disabled' : ''}>${via === 'llamar' ? 'Llamar' : `Abrir ${esc(VIAS[via])} con el mensaje`}</button>` : ''}
-        ${via && via !== 'visita' && via !== 'llamar' ? bloqueContenido(c, via) : ''}
+          <button type="button" class="ct-guardar" data-act="contactar" ${faltaDato ? 'disabled' : ''}>${via === 'llamar' ? 'Llamar' : `Abrir ${esc(VIAS[via])} con el mensaje`}</button>`}
+        ${via !== 'llamar' ? bloqueContenido(c, via) : ''}
         <div class="ct-grupo"><span class="ct-rotulo">Estado</span><div class="ct-chips">${chips(ESTADOS, c.estado, 'cestado')}</div></div>
         ${c.envios.length ? `<div class="ct-hist"><span class="ct-rotulo">Contactos hechos</span>${c.envios
           .map((e) => `<div class="ct-hist-fila"><span>${fmtFecha(e.creado_en)} · ${esc(VIAS[e.via] || e.via)}${e.proposito ? ` · ${esc(etiquetasProp(e.proposito))}` : ''}</span><button type="button" class="ct-x" data-act="borrar-envio" data-envio="${e.id}" aria-label="Deshacer">✕</button></div>`)
@@ -480,7 +489,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
       const { instrucciones, disponible } = await api('/contactos/agente');
       const campo = raiz.querySelector('#ct-agente-texto');
       if (campo && document.activeElement !== campo) campo.value = instrucciones;
-      raiz.querySelector('#ct-agente-estado').textContent = disponible ? '' : '· falta la clave de Claude en el servidor';
+      raiz.querySelector('#ct-agente-estado').textContent = disponible ? '' : '· falta una clave de IA en el servidor';
     } catch {
       /* sin instrucciones: la solapa sigue andando */
     }
@@ -513,12 +522,12 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
     estado.textContent = 'Redactando…';
     try {
       const pedido = card.querySelector('[data-edit="intencion"]')?.value || '';
-      const { mensaje } = await api(`/contactos/${c.id}/mensaje-ia`, { method: 'POST', body: JSON.stringify({ via: c.via, pedido, chat: (charlas.get(c.id) || []).map((m) => ({ direccion: 'recibido', texto: m.texto, creado_en: new Date(m.t).toISOString() })) }) });
+      const { mensaje } = await api(`/contactos/${c.id}/mensaje-ia`, { method: 'POST', body: JSON.stringify({ via: viaDe(c), pedido, chat: (charlas.get(c.id) || []).map((m) => ({ direccion: 'recibido', texto: m.texto, creado_en: new Date(m.t).toISOString() })) }) });
       mensajesEditados.set(c.id, mensaje);
       card.querySelector('[data-msg]').value = mensaje;
       estado.textContent = 'Listo: leelo, corregilo si hace falta y abrilo.';
     } catch (err) {
-      estado.textContent = err.message === 'AGENTE_NO_CONFIGURADO' ? 'Falta cargar la clave de Claude en el servidor (ANTHROPIC_API_KEY).' : err.message;
+      estado.textContent = err.message === 'AGENTE_NO_CONFIGURADO' ? 'Falta cargar una clave de IA en el servidor (GEMINI_API_KEY o ANTHROPIC_API_KEY).' : err.message;
     } finally {
       boton.disabled = false;
     }
@@ -527,7 +536,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
   // Segundo mensaje. En la app del celular adjunta los archivos de verdad (puente NexttapShare); en el navegador
   // (o en otras vías) los archivos viajan como links dentro del texto.
   async function enviarContenido(c, card) {
-    const via = c.via;
+    const via = viaDe(c);
     const s = segundoDe(c);
     const texto = (card.querySelector('[data-msg2]')?.value ?? s.texto).trim();
     const elegidos = [...card.querySelectorAll('[data-arch]:checked')].map((i) => i.dataset.arch);
@@ -566,7 +575,7 @@ export function initContactosAdmin({ api, apiBlob, alPrepararAcuerdo }) {
   }
 
   async function contactar(c) {
-    const via = c.via;
+    const via = viaDe(c);
     const mensaje = raiz.querySelector(`.ct-card[data-id="${c.id}"] [data-msg]`)?.value ?? mensajeDe(c);
     if (via !== 'llamar' && faltaCompletar(mensaje)) return alert('El mensaje tiene un [COMPLETAR …] sin reemplazar. Completalo antes de abrir.');
     const link = linkContacto(c, via, mensaje, c.proposito);
