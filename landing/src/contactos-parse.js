@@ -75,8 +75,8 @@ export function buscarTelefonos(lineas) {
         if (/^\+?\s*54\s*9/.test(crudo) || /^549/.test(dig)) p += 4;
         if (/^0?11/.test(base) || /^11/.test(dig)) p += 3;
         if (/^0?\d{2,4}15\d{6,8}$/.test(base) || /^15\d{8}$/.test(base)) p += 4;
-        if (/\b(?:tel(?:[eé]fono)?|fijo|l[ií]nea|oficina|central)\b/i.test(antes)) p -= 1;
         if (esFax) p -= 6;
+        if (/^0?(?:800|810)/.test(dig)) p -= 5; // líneas 0800: no son un celular ni un fijo
         if (dig.length === 8) p -= 1; // sin código de área: casi seguro un fijo
         const clave = dig.slice(-8);
         const previo = vistos.get(clave);
@@ -95,7 +95,7 @@ export function buscarTelefonos(lineas) {
 export function extraerDatos(textoOcr, opciones = {}) {
   const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const confianza = new Map((opciones.lineas || []).map((l) => [norm(l.text), l.confidence]));
-  const out = { nombre: '', empresa: '', telefono: '', mail: '', instagram: '', web: '', direccion: '' };
+  const out = { nombre: '', empresa: '', rubro: '', telefono: '', telefonoFijo: '', telefonoOtro: '', mail: '', instagram: '', web: '', direccion: '' };
   const lineas = String(textoOcr || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
@@ -138,7 +138,12 @@ export function extraerDatos(textoOcr, opciones = {}) {
 
   // Teléfonos: el de WhatsApp (celular) va primero; si hay otro, queda anotado al lado.
   const telefonos = buscarTelefonos(lineas);
-  out.telefono = telefonos.slice(0, 3).map((t) => t.texto).join(' / ');
+  // Celular (el de WhatsApp: rotulado, 11, 15 o +54 9) en un campo, el fijo en otro y los demás aparte.
+  const celular = telefonos.find((t) => t.p >= 2);
+  const fijo = telefonos.find((t) => t !== celular && t.p < 2 && t.p > -4);
+  out.telefono = celular?.texto || '';
+  out.telefonoFijo = fijo?.texto || '';
+  out.telefonoOtro = telefonos.filter((t) => t !== celular && t !== fijo).map((t) => t.texto).join(' / ');
   for (const t of telefonos) if (!dir || t.i !== dir.i) usadas.add(t.i);
 
   // Nombre y empresa: de las líneas que quedan (sin dígitos ni símbolos de contacto),
@@ -169,7 +174,34 @@ export function extraerDatos(textoOcr, opciones = {}) {
   const resto = libres.filter((x) => x !== persona && !RE_CARGO.test(x.l));
   const empresa = resto.find(({ l }) => RE_NEGOCIO.test(l) && !parecePersona(l)) || resto.find(({ l }) => !parecePersona(l)) || resto[0];
   if (empresa) out.empresa = empresa.l;
+  out.rubro = adivinarRubro(`${out.empresa} ${lineas.join(' ')}`);
   return out;
+}
+
+// Rubro que se deduce de palabras del nombre o de los servicios que figuran en la tarjeta.
+const RUBROS = [
+  [/peluquer|barber|est[eé]tica|manicur|u[ñn]as|spa|depilaci/i, 'Belleza y peluquería'],
+  [/panader|confiter|pasteler|rotiser|carnicer|verduler|fiambrer|almac[eé]n|kiosco|supermerc|autoservicio/i, 'Alimentos y almacén'],
+  [/restaurante|resto|parrilla|pizzer|cafeter|caf[eé]|bar|helader|rotiser[ií]a|comidas/i, 'Gastronomía'],
+  [/librer|papeler|imprenta|gr[aá]fica|fotocopi|serigraf|cartel/i, 'Librería, imprenta y gráfica'],
+  [/ferreter|pintur|corral[oó]n|materiales|sanitari|electricidad|cerrajer/i, 'Ferretería y construcción'],
+  [/muebler|colchon|decoraci|dise[ñn]o de interiores|ba[ñn]os? |cocinas/i, 'Mueblería y decoración'],
+  [/concesionaria|automotor|autos|taller mec|gomer[ií]a|lubricentro|repuestos/i, 'Automotor'],
+  [/celular|accesorios|tecnolog|computaci|inform[aá]tica|electr[oó]nic|reparaci[oó]n de/i, 'Tecnología y accesorios'],
+  [/regaler|bazar|juguet|souvenir|cotill[oó]n|art[ií]culos de/i, 'Regalería y bazar'],
+  [/ropa|indumentaria|moda|boutique|zapater|calzado|lencer/i, 'Indumentaria y calzado'],
+  [/inmobiliaria|propiedades|alquileres|administraci[oó]n de consorcios/i, 'Inmobiliaria'],
+  [/estudio (?:contable|jur[ií]dico)|contador|abogad|escriban|gestor[ií]a|seguros/i, 'Servicios profesionales'],
+  [/farmacia|ptica|odontol|dent|kinesi|m[eé]dic|cl[ií]nica|veterinari|laboratorio|nutrici/i, 'Salud'],
+  [/gimnasio|gym|crossfit|yoga|pilates|deportes?|fitness/i, 'Deportes y gimnasio'],
+  [/eventos|salon de fiestas|sal[oó]n|catering|producci[oó]n|dj|animaci[oó]n/i, 'Eventos'],
+  [/escuela|instituto|academia|colegio|jard[ií]n|capacitaci/i, 'Educación'],
+  [/hotel|hostel|turismo|viajes|caba[ñn]as/i, 'Turismo y hotelería'],
+  [/marketing|publicidad|agencia|redes sociales|community|consultor/i, 'Marketing y servicios'],
+];
+export function adivinarRubro(texto) {
+  const t = String(texto || '');
+  return RUBROS.find(([re]) => re.test(t))?.[1] || '';
 }
 
 /** Teléfono argentino → dígitos para wa.me (549 + área + número). Devuelve '' si no se puede. */
@@ -221,38 +253,97 @@ const saludo = (c) => {
 };
 const lugar = (c) => (c.empresa ? ` en ${c.empresa}` : '');
 
-/**
- * Mensaje de arranque según el propósito. Lo que no se puede saber (cotización,
- * detalle de un pedido custom) queda como [COMPLETAR …] y bloquea el contacto
- * hasta que se reemplace.
- */
-export function armarMensaje(c, proposito, via) {
-  const hola = saludo(c);
-  const firma = 'Mariano de NextTap';
-  const cierre = via === 'mail' ? `\n\nSaludos,\n${firma}` : '';
-  switch (proposito) {
-    case 'stands':
-    case 'minorista':
-      return `${hola} Soy ${firma}. Te escribo por lo que charlamos${lugar(c)}. Armamos un exhibidor de mostrador con llaveros NFC: el cliente acerca el celular y se abre el link o WhatsApp al instante. Te dejo el detalle para tu local: https://next-tap.tech/minoristas${cierre}`;
-    case 'menues':
-      return `${hola} Soy ${firma}. Te paso la cotización de los diseños de menú${lugar(c)}: [COMPLETAR cotización]. Cualquier duda, avisame.${cierre}`;
-    case 'custom':
-      return `${hola} Soy ${firma}. Sobre lo que hablamos${lugar(c)}: [COMPLETAR detalle de lo que se va a hacer]. Avisame si lo vemos.${cierre}`;
-    case 'otro':
-      return `${hola} Soy ${firma}. Te escribo por lo que hablamos${lugar(c)}: [COMPLETAR].${cierre}`;
-    case 'llaveros':
-    default:
-      return `${hola} Soy ${firma}. Te escribo por lo que charlamos${lugar(c)}. Hacemos llaveros NFC: acercás el celular y se abre tu WhatsApp, Instagram o el link que quieras. Mirá cómo funciona acá: https://next-tap.tech${cierre}`;
-  }
+/** "stands,minorista" (o un array) → lista válida y sin repetidos. Sin nada válido: ['llaveros']. */
+export function listaPropositos(v) {
+  const lista = (Array.isArray(v) ? v : String(v || '').split(','))
+    .map((x) => String(x).trim())
+    .filter((x, i, a) => x in PROPOSITOS && a.indexOf(x) === i);
+  return lista.length ? lista : ['llaveros'];
 }
 
-export const asuntoMail = (c, proposito) =>
-  proposito === 'menues' ? 'Cotización de diseños de menú' : proposito === 'stands' ? 'Exhibidor NextTap para tu local' : `NextTap${c.empresa ? ` para ${c.empresa}` : ''}`;
+// Frase de cada propósito. Lo que no se puede saber (cotización, detalle de un pedido custom) queda
+// como [COMPLETAR …] y bloquea el contacto hasta que se reemplace.
+const FRASES = {
+  llaveros: () => 'Hacemos llaveros NFC: acercás el celular y se abre tu WhatsApp, Instagram o el link que quieras. Mirá cómo funciona acá: https://next-tap.tech',
+  stands: () => 'Armamos un exhibidor de mostrador con llaveros NFC: el cliente acerca el celular y se abre el link o WhatsApp al instante. Te dejo el detalle para tu local: https://next-tap.tech/minoristas',
+  menues: () => 'Te paso la cotización de los diseños de menú: [COMPLETAR cotización].',
+  custom: () => 'Sobre lo que hablamos: [COMPLETAR detalle de lo que se va a hacer].',
+  otro: () => '[COMPLETAR].',
+};
+// Para un posible vendedor de mi producto el tono es más personal y largo.
+FRASES.minorista = (c) =>
+  `Fue un gusto charlar con vos${c.empresa ? ` y conocer ${c.empresa}` : ''}. Como te comenté, estamos buscando comercios que quieran tener nuestros llaveros NFC en el mostrador: el cliente acerca el celular y se le abre al instante el WhatsApp, el Instagram o el link que quiera, y a vos te queda una ganancia por cada venta. Te armé un kit demostrador con un exhibidor para que lo veas funcionando en tu local. Si te copa, te cuento cómo es el acuerdo (es simple y va en consignación) y lo vamos viendo juntos. Acá tenés toda la info: https://next-tap.tech/minoristas. Cualquier duda escribime tranquilo, estoy para lo que necesites.`;
+
+/**
+ * PRIMER mensaje según el/los propósitos (uno o varios, "a,b"): un saludo, dónde se conocieron
+ * y una frase por cada propósito. El material (videos, imágenes, Instagram) va aparte, en el
+ * segundo mensaje: ver `armarSegundoMensaje`.
+ */
+export function armarMensaje(c, proposito, via) {
+  const firma = 'Mariano de NextTap';
+  const cierre = via === 'mail' ? `\n\nSaludos,\n${firma}` : '';
+  const props = listaPropositos(proposito);
+  // Si es un posible minorista, su texto largo ya cubre lo de los stands y los llaveros.
+  const frases = [...new Set(props.filter((p) => !((p === 'stands' || p === 'llaveros') && props.includes('minorista'))).map((p) => FRASES[p](c)))];
+  return `${saludo(c)} Soy ${firma}. Te escribo por lo que charlamos${lugar(c)}. ${frases.join(' ')}${cierre}`;
+}
+
+const EXT_ARCHIVO = /\.(mp4|mov|png|jpe?g|webp|pdf)(?:\?.*)?$/i;
+const HOST_PROPIO = /^$^/; // los archivos ya no se publican en la web: son privados (ver server/material)
+
+/** 'video' | 'imagen' | 'documento' si el link es un archivo propio que se puede adjuntar; si no, 'enlace'. */
+export function tipoMaterial(url) {
+  const u = String(url || '');
+  // "privado:<archivo>" = biblioteca privada del servidor (solo se adjunta desde la app, nunca va como link).
+  if (!HOST_PROPIO.test(u) && !/^privado:/.test(u)) return 'enlace';
+  const ext = (u.match(EXT_ARCHIVO) || [])[1]?.toLowerCase();
+  if (!ext) return 'enlace';
+  return /^(mp4|mov)$/.test(ext) ? 'video' : ext === 'pdf' ? 'documento' : 'imagen';
+}
+
+const PRESENTA = {
+  llaveros: 'Mirá cómo funcionan los llaveros en este video',
+  stands: 'Te dejo un video del exhibidor de mostrador',
+  minorista: 'Te dejo un video del exhibidor de mostrador funcionando',
+  menues: 'Te dejo los diseños de menú que tenemos',
+  custom: 'Te dejo el material',
+  otro: 'Te dejo el material',
+};
+
+/**
+ * SEGUNDO mensaje: el contenido que corresponde a los propósitos del contacto.
+ * `extras` = { materiales: [{ proposito, titulo, url }], instagram }.
+ * Devuelve { texto, archivos, enlaces }: los archivos propios (video/imagen) se pueden adjuntar de verdad
+ * desde la app del celular; los enlaces de otros sitios y el Instagram viajan dentro del texto.
+ */
+export function armarSegundoMensaje(c, proposito, extras = {}) {
+  const props = listaPropositos(proposito);
+  const vistos = new Set();
+  const archivos = [];
+  const enlaces = [];
+  for (const m of extras.materiales || []) {
+    if (!props.includes(m.proposito) || vistos.has(m.url)) continue;
+    vistos.add(m.url);
+    const tipo = tipoMaterial(m.url);
+    (tipo === 'enlace' ? enlaces : archivos).push({ titulo: m.titulo, url: m.url, tipo });
+  }
+  const presentacion = [...new Set(props.filter((p) => !(p !== 'minorista' && props.includes('minorista') && (p === 'stands' || p === 'llaveros'))).map((p) => PRESENTA[p]))];
+  const partes = [];
+  if (archivos.length || enlaces.length) partes.push(`${presentacion.join('. ')}${presentacion.length ? (enlaces.length ? ':' : '.') : ''}`);
+  if (enlaces.length) partes.push(enlaces.map((e) => `• ${e.titulo}: ${e.url}`).join('\n'));
+  if (extras.instagram) partes.push(`Y acá nos podés seguir en Instagram: ${extras.instagram}`);
+  return { texto: partes.join('\n\n'), archivos, enlaces };
+}
+
+export const asuntoMail = (c, proposito) => {
+  const p = listaPropositos(proposito)[0];
+  return p === 'menues' ? 'Cotización de diseños de menú' : p === 'stands' || p === 'minorista' ? 'Exhibidor NextTap para tu local' : `NextTap${c.empresa ? ` para ${c.empresa}` : ''}`;
+};
 
 /** Link para abrir el contacto con el mensaje ya escrito. Instagram no admite texto: se copia aparte. */
 export function linkContacto(c, via, mensaje, proposito) {
   if (via === 'wpp') {
-    const t = telefonoWhatsapp(c.telefono);
+    const t = telefonoWhatsapp(c.telefono) || telefonoWhatsapp(c.telefonoOtro);
     return t ? `https://wa.me/${t}?text=${encodeURIComponent(mensaje)}` : '';
   }
   if (via === 'ig') {
@@ -263,7 +354,7 @@ export function linkContacto(c, via, mensaje, proposito) {
     return c.mail ? `mailto:${c.mail}?subject=${encodeURIComponent(asuntoMail(c, proposito))}&body=${encodeURIComponent(mensaje)}` : '';
   }
   if (via === 'llamar') {
-    const d = String(c.telefono || '').replace(/[^\d+]/g, '');
+    const d = String(c.telefono || c.telefonoFijo || String(c.telefonoOtro || '').split('/')[0] || '').replace(/[^\d+]/g, '');
     return d ? `tel:${d}` : '';
   }
   return '';

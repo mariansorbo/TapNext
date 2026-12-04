@@ -5,3 +5,6 @@ backups/
 # Logs y config del servidor local
 scripts/servidor-local/*.log
 scripts/servidor-local/tunel.yml
+
+# Videos e imágenes privados para mandar a contactos: viven en la base, no en el repo (GitHub es público)
+landing/server/material/
